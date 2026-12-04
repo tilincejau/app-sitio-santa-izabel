@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v34';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v35';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -899,6 +899,22 @@ function renderCampo(f, st, ctx) {
   return w;
 }
 
+// saldo do estoque para mostrar ao lado do produto (o mesmo da aba Posição)
+const saldoDe = id => (S.dados.estoque || []).find(e => e.id && e.id === id);
+const rotuloEstoque = id => { const e = saldoDe(id); return !e ? 'sem estoque' : e.saldo > 0 ? `estoque: ${fmt(e.saldo)} ${e.un}` : `sem estoque (${fmt(e.saldo)} ${e.un})`; };
+// aviso (não impede salvar): produto sem estoque ou, na adubação, estoque menor que o total da receita
+function avisoEstoque(id, dosePlanta, unidade, V) {
+  if (!id || id === 'NOVO') return '';
+  const e = saldoDe(id);
+  if (!e || !(e.saldo > 0)) return `⚠ Este produto está sem estoque${e ? ` (saldo ${fmt(e.saldo)} ${e.un})` : ''}. Pode lançar a receita assim mesmo, mas é preciso comprar ou conferir a contagem antes de aplicar.`;
+  const d = numero(dosePlanta);
+  if (d > 0 && unidade) {
+    const pes = Object.keys(V.talhoes || {}).reduce((t, x) => t + pesDe(x), 0);
+    const prec = paraBaseJS(d * pes, unidade), tem = paraBaseJS(e.saldo, e.un);
+    if (pes > 0 && prec.g === tem.g && prec.v > tem.v) return `⚠ A receita pede ${qtdTxt(prec.v, prec.g)} no total e o estoque tem ${fmt(e.saldo)} ${e.un}. Pode lançar assim mesmo; falta ${qtdTxt(prec.v - tem.v, prec.g)}.`;
+  }
+  return `Em estoque: ${fmt(e.saldo)} ${e.un}`;
+}
 function renderProdutos(f, st, ctx, w, rotulo, checa) {
   const lista = []; st[f.k] = lista;
   const cont = el('div', { class: 'prods' });
@@ -906,7 +922,8 @@ function renderProdutos(f, st, ctx, w, rotulo, checa) {
   const psi = f.modo === 'psilideo', rec = f.modo === 'receita';
   const adub = V => rec && V.aplicacao === 'ADUBAÇÃO', pulv = V => !adub(V), novoP = (V, s) => s.id === 'NOVO';
   const campos = () => [
-    { k: 'id', t: 'select', l: 'Produto', opts: () => [...S.dados.produtos.map(p => ({ v: p.id, l: p.nome })), { v: 'NOVO', l: '➕ Outro (produto novo)' }] },
+    { k: 'id', t: 'select', l: 'Produto', opts: () => [...S.dados.produtos.map(p => ({ v: p.id, l: `${p.nome} · ${rotuloEstoque(p.id)}` })), { v: 'NOVO', l: '➕ Outro (produto novo)' }] },
+    { t: 'info', show: (V, s) => avisoEstoque(s.id, adub(V) ? s.dosePlanta : null, s.unidade, V) },
     { k: 'nome', t: 'text', l: 'Nome do produto novo', showIf: novoP },
     { k: 'principio', t: 'text', l: 'Princípio ativo', showIf: novoP },
     { k: 'classe', t: 'select', l: 'Classe toxicológica', outro: true, opts: () => S.dados.classes, showIf: novoP },
