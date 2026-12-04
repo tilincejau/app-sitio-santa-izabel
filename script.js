@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v33';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v34';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -649,28 +649,38 @@ const FORM_MEDICAO_DIESEL = { id: 'diesel_medicao', nome: 'Medição do tanque d
   ] };
 
 // controle de caixas: tudo que sai na expedição precisa voltar
+// Caixas boas + quebradas = total. O total vai no campo "qtd" (escondido), que é o que conta no saldo.
+const totalCx = V => { const b = parseInt(V.qtdBoas, 10), q = parseInt(V.qtdQuebradas, 10); return (isNaN(b) ? 0 : b) + (isNaN(q) ? 0 : q); };
+const camposCx = (rotBoas, rotQuebradas) => [
+  { k: 'qtdBoas', t: 'number', inteiro: true, l: rotBoas },
+  { k: 'qtdQuebradas', t: 'number', inteiro: true, l: rotQuebradas },
+  { k: 'qtd', t: 'text', l: 'Total', ro: true, showIf: () => false, preChave: V => `${V.qtdBoas}|${V.qtdQuebradas}`, pre: V => String(totalCx(V)) },
+  { t: 'info', show: V => (String(V.qtdBoas ?? '') === '' && String(V.qtdQuebradas ?? '') === '') ? '' :
+    `Total: ${totalCx(V)} caixas (${parseInt(V.qtdBoas, 10) || 0} boas + ${parseInt(V.qtdQuebradas, 10) || 0} quebradas)` }
+];
 const FORM_CX_RETORNO = { id: 'caixas_retorno', nome: 'Retorno de caixas',
-  aoSalvar: V => ajustarCaixasLocal('RETORNO', String(V.destino || '').trim().toUpperCase(), V.qtd),
+  aoSalvar: V => ajustarCaixasLocal('RETORNO', String(V.destino || '').trim().toUpperCase(), totalCx(V), V.qtdQuebradas),
+  validar: V => totalCx(V) > 0 ? null : 'Informe quantas caixas voltaram (boas + quebradas maior que zero).',
   campos: [
     { k: 'data', t: 'date', l: 'Data do retorno', now: true },
     { k: 'destino', t: 'select', l: 'De onde as caixas voltaram', opts: 'destinos', outro: true, persist: 'destinos', caixaAlta: true },
-    { k: 'qtd', t: 'number', inteiro: true, l: 'Quantidade de caixas que voltaram' },
+    ...camposCx('Caixas boas que voltaram', 'Caixas quebradas que voltaram'),
     { k: 'resp', t: 'select', l: 'Responsável pelo recebimento', opts: 'expedidores', outro: true, persist: 'expedidores', caixaAlta: true },
     { k: 'obs', t: 'textarea', l: 'Observações', opt: true }
   ] };
 const FORM_CX_CONTAGEM = { id: 'caixas_contagem', nome: 'Contagem de caixas',
-  aoSalvar: V => ajustarCaixasLocal('CONTAGEM', '', V.qtd),
+  aoSalvar: V => ajustarCaixasLocal('CONTAGEM', '', totalCx(V), V.qtdQuebradas),
   campos: [
     { k: 'data', t: 'date', l: 'Data da contagem', now: true },
-    { k: 'qtd', t: 'number', inteiro: true, l: 'Quantas caixas existem na fazenda agora?' },
+    ...camposCx('Caixas boas na fazenda agora', 'Caixas quebradas na fazenda agora'),
     { k: 'resp', t: 'select', l: 'Responsável pela contagem', opts: 'expedidores', outro: true, persist: 'expedidores', caixaAlta: true }
   ] };
 
 // atualiza na hora o saldo mostrado no celular (o servidor confirma na próxima sincronização)
-function ajustarCaixasLocal(tipo, destino, qtd) {
+function ajustarCaixasLocal(tipo, destino, qtd, quebradas) {
   const c = S.dados.caixas = S.dados.caixas || { naFazenda: 0, temContagem: false, contagemQtd: 0, contagemData: '', porDestino: [], movimentos: [] };
-  const q = parseInt(qtd, 10) || 0;
-  if (tipo === 'CONTAGEM') { c.naFazenda = q; c.temContagem = true; c.contagemQtd = q; c.contagemData = hoje(); }
+  const q = parseInt(qtd, 10) || 0, qb = parseInt(quebradas, 10) || 0;
+  if (tipo === 'CONTAGEM') { c.naFazenda = q; c.temContagem = true; c.contagemQtd = q; c.contagemQuebradas = qb; c.contagemData = hoje(); }
   else {
     c.naFazenda += tipo === 'RETORNO' ? q : -q;
     let o = c.porDestino.find(x => x.destino === destino);
@@ -678,7 +688,8 @@ function ajustarCaixasLocal(tipo, destino, qtd) {
     if (tipo === 'SAÍDA') o.saiu += q; else o.voltou += q;
     o.falta = o.saiu - o.voltou;
   }
-  (c.movimentos = c.movimentos || []).unshift({ data: hoje(), tipo, destino, qtd: q });
+  (c.movimentos = c.movimentos || []).unshift({ data: hoje(), tipo, destino, qtd: q, quebradas: qb });
+  try { localStorage.setItem('sitio_dados', JSON.stringify(S.dados)); } catch (e) {}
 }
 
 /* =========================================================
@@ -1138,7 +1149,7 @@ async function enviarAprovacao(c, dados, aviso) {
 }
 // Antes de lançar a chegada, pergunta SEMPRE se o produto já foi lançado ou contado no estoque (o diesel, por exemplo, chega no sítio antes da nota).
 // Devolve 'agora' (lançar), 'antes' (já estava lançado: só tirar da lista, sem mexer no estoque) ou null (voltar).
-function perguntarJaLancado(c) {
+function perguntarJaLancado(c, alvo) {
   return new Promise(resolve => {
     const fundo = el('div', { class: 'modal-rec modal-ja-lancado' });
     const fechar = r => { fundo.remove(); resolve(r); };
@@ -1150,11 +1161,23 @@ function perguntarJaLancado(c) {
         ? 'Este diesel já foi lançado na Chegada de diesel, ou o tanque já foi medido depois que ele chegou?'
         : 'Este produto já foi lançado ou contado no estoque antes de a nota chegar (por exemplo, uma contagem feita depois que ele chegou ao sítio)?'),
       c.aviso ? el('div', { class: 'aviso-chegada' }, '⚠ ' + c.aviso) : null,
+      alvo ? el('div', { class: 'dica' }, `Vai entrar no estoque como: ${alvo.nome}\nQuantidade: ${fmt(alvo.qtd)} ${alvo.un}`) : null,
+      alvo && alvo.avisoUn ? el('div', { class: 'aviso-chegada' }, '⚠ ' + alvo.avisoUn) : null,
       el('button', { type: 'button', class: 'btn', onclick: () => fechar('agora') }, 'Não, ainda não lancei: lançar agora'),
       el('button', { type: 'button', class: 'btn sec', onclick: () => fechar('antes') }, 'Sim, já lancei antes: só tirar da lista'),
       el('button', { type: 'button', class: 'link', style: 'display:block;margin:14px auto 0', onclick: () => fechar(null) }, 'Voltar')));
     document.body.append(fundo);
   });
+}
+// em qual produto a chegada vai entrar, e aviso se a unidade não bate com a do estoque desse produto
+function alvoChegada(c, pid, nomeNovo, qtd, un) {
+  if (c.tipo === 'DIESEL') return { nome: 'Diesel (tanque)', qtd, un };
+  if (!pid || pid === 'NOVO') return { nome: `${nomeNovo || c.nome} (produto novo no cadastro)`, qtd, un };
+  const p = (S.dados.produtos || []).find(x => x.id === pid), e = (S.dados.estoque || []).find(x => x.id === pid);
+  const nome = p ? p.nome : pid;
+  const avisoUn = e && e.un && paraBaseJS(1, e.un).g !== paraBaseJS(1, un).g
+    ? `${nome} está no estoque em ${e.un} e esta nota é em ${un}. Se "${c.nome}" não é o mesmo produto, volte, toque em "Ajustar…" e escolha "É um produto novo (cadastrar)".` : '';
+  return { nome, qtd, un, avisoUn };
 }
 const MSG_JA_LANCADO = 'Ok: tirei da lista. O estoque não mudou (já estava lançado).';
 function cartaoChegada(c, redesenhar) {
@@ -1164,7 +1187,7 @@ function cartaoChegada(c, redesenhar) {
   const pronto = diesel || (c.sugestaoId && c.dicionario && (!exigePA || c.principio || (noCadastro && noCadastro.principio)));
   const painel = el('div', { class: 'painel-prod', hidden: true });
   const sel = el('select', {}, el('option', { value: '' }, 'Escolha o produto do cadastro…'),
-    ...(S.dados.produtos || []).map(p => el('option', { value: p.id, selected: p.id === c.sugestaoId ? true : null }, p.nome)), el('option', { value: 'NOVO', selected: !c.sugestaoId ? true : null }, 'É um produto novo (cadastrar)'));
+    ...(S.dados.produtos || []).map(p => el('option', { value: p.id, selected: p.id === c.sugestaoId ? true : null }, p.id === c.sugestaoId && !c.dicionario ? `${p.nome} (sugestão: confira)` : p.nome)), el('option', { value: 'NOVO', selected: !c.sugestaoId ? true : null }, 'É um produto novo (cadastrar)'));
   const nome = el('input', { type: 'text', value: c.nome, autocomplete: 'off' }), pa = el('input', { type: 'text', value: c.principio, placeholder: 'Princípio ativo', autocomplete: 'off' });
   const classe = el('select', {}, el('option', { value: '' }, 'Classe toxicológica (se tiver)'), ...(S.dados.classes || []).map(x => el('option', { value: x }, x)));
   const conc = el('input', { type: 'text', value: c.concentracao, placeholder: 'Concentração (ex.: 84 SC)', autocomplete: 'off' });
@@ -1183,7 +1206,7 @@ function cartaoChegada(c, redesenhar) {
     if (!diesel && !sel.value) return toast('Escolha o produto ou marque como produto novo.', 'erro');
     if (!diesel && sel.value === 'NOVO' && !nome.value.trim()) return toast('Escreva o nome do produto novo.', 'erro');
     if (!diesel && exigePA && !paBox.hidden && !pa.value.trim()) { pa.focus(); return toast('Digite o princípio ativo do produto (a nota não traz).', 'erro'); }
-    const resp = await perguntarJaLancado(c); if (!resp) return;
+    const resp = await perguntarJaLancado(c, alvoChegada(c, diesel ? '' : sel.value, nome.value.trim(), q, un.value)); if (!resp) return;
     if (resp === 'antes') { confirmar.disabled = true; if (await enviarAprovacao(c, { decisao: 'ja_lancado' }, MSG_JA_LANCADO)) redesenhar(); else confirmar.disabled = false; return; }
     confirmar.disabled = true;
     const eNovo = !diesel && sel.value === 'NOVO';
@@ -1195,7 +1218,7 @@ function cartaoChegada(c, redesenhar) {
   const rapido = el('button', { type: 'button', class: 'btn' }, 'Chegou ✔');
   rapido.onclick = async () => {
     if (!pronto) { painel.hidden = false; if (exigePA && !paBox.hidden && !pa.value.trim()) pa.focus(); return toast(exigePA && !c.principio ? 'A nota não traz o princípio ativo: digite e confirme.' : 'Confira o produto e a quantidade e confirme.'); }
-    const resp = await perguntarJaLancado(c); if (!resp) return;
+    const resp = await perguntarJaLancado(c, alvoChegada(c, diesel ? '' : c.sugestaoId, c.nome, c.totalQtd, c.totalUn)); if (!resp) return;
     if (resp === 'antes') { rapido.disabled = true; if (await enviarAprovacao(c, { decisao: 'ja_lancado' }, MSG_JA_LANCADO)) redesenhar(); else rapido.disabled = false; return; }
     rapido.disabled = true;
     const ok = await enviarAprovacao(c, { decisao: 'aprovar', produtoId: diesel ? '' : c.sugestaoId, nome: c.nome, principio: c.principio, concentracao: c.concentracao, quantidade: String(c.totalQtd), unidade: c.totalUn }, 'Chegada aprovada ✔ Entra no estoque quando enviar');
@@ -1955,7 +1978,7 @@ function renderCaixas(root) {
   if (!c) { root.append(el('p', { class: 'sub' }, 'O controle de caixas ainda não está disponível. Abra o app com internet para carregar.')); return; }
   root.append(el('div', { class: 'cartao' + (c.naFazenda < 0 ? ' erro' : '') },
     el('span', { class: 'sub' }, 'Caixas na fazenda agora'), el('div', { class: 'grande' + (c.naFazenda < 0 ? ' neg' : '') }, String(c.naFazenda)),
-    el('span', { class: 'sub' }, c.temContagem ? `Última contagem: ${fmtData(c.contagemData)} (${c.contagemQtd} caixas)` : 'Ainda não houve contagem. Conte as caixas e lance a contagem para o saldo ficar certo.')));
+    el('span', { class: 'sub' }, c.temContagem ? `Última contagem: ${fmtData(c.contagemData)} (${c.contagemQtd} caixas${c.contagemQuebradas ? `, ${c.contagemQuebradas} quebradas` : ''})` : 'Ainda não houve contagem. Conte as caixas e lance a contagem para o saldo ficar certo.')));
   root.append(el('button', { type: 'button', class: 'btn', onclick: () => { subCaixas = 'retorno'; abrirEstoque('caixas'); } }, 'Lançar retorno de caixas'));
   root.append(el('button', { type: 'button', class: 'btn sec', onclick: () => { subCaixas = 'contagem'; abrirEstoque('caixas'); } }, 'Contar as caixas da fazenda'));
 
@@ -1968,7 +1991,7 @@ function renderCaixas(root) {
   if ((c.movimentos || []).length) {
     root.append(el('h3', { class: 'secao' }, 'Últimos movimentos'));
     c.movimentos.slice(0, 12).forEach(m => root.append(el('div', { class: 'item' },
-      el('div', {}, `${m.tipo === 'SAÍDA' ? 'Saída' : m.tipo === 'RETORNO' ? 'Retorno' : 'Contagem'}${m.destino ? ' · ' + m.destino : ''}`, el('span', { class: 'sub' }, fmtData(m.data))),
+      el('div', {}, `${m.tipo === 'SAÍDA' ? 'Saída' : m.tipo === 'RETORNO' ? 'Retorno' : 'Contagem'}${m.destino ? ' · ' + m.destino : ''}`, el('span', { class: 'sub' }, fmtData(m.data) + (m.quebradas ? ` · ${m.quebradas} quebradas` : ''))),
       el('span', { class: 'val' }, (m.tipo === 'SAÍDA' ? '− ' : m.tipo === 'RETORNO' ? '+ ' : '= ') + m.qtd))));
   }
 }
