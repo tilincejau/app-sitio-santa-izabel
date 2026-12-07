@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v35';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v36';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -68,7 +68,10 @@ const ICONES = {
   'tractor': '<circle cx="7" cy="16.5" r="3.6"/><circle cx="18.6" cy="17.6" r="2.2"/><path d="M3.5 13V8h5.4l1.8 4.3H16V6h2.2v9.4"/><path d="M10.6 16.5h5.8"/>',
   'tensiometro': '<circle cx="12" cy="7.5" r="4.5"/><path d="M12 7.5l2.2-1.8"/><path d="M12 12v8.5M10 20.5h4"/><path d="M9.2 16h2.8"/>',
   'map': '<path d="M9 4L3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4z"/><path d="M9 4v14M15 6v14"/>',
-  'caret': '<path d="M9 6l6 6-6 6"/>'
+  'caret': '<path d="M9 6l6 6-6 6"/>',
+  'boxes': '<path d="M3 13h8v8H3zM13 13h8v8h-8zM8 3h8v8H8z"/>',
+  'book': '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3M9 7h6"/>',
+  'file': '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>'
 };
 function ico(nome) {
   const s = document.createElement('span'); s.className = 'ico';
@@ -162,7 +165,7 @@ async function atualizarDados() {
     if ((await DB.todos()).some(i => i.status !== 'erro')) return;   // com envios pendentes, não troca a lista local
     const r = await apiGet({ acao: 'dados' });
     if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado ou o código mudou. Digite o código novo.'); return; }
-    if (r.sucesso) { S.dados = r; S.dadosFrescos = true; if (r.perfil) { S.perfil = r.perfil; localStorage.setItem('sitio_perfil', S.perfil); } await descontarFilaReceitas(S.dados.receitas); S.dados.lavagens = await ajustarLavagensComFila(S.dados.lavagens || []); S.dados.diesel = await dieselComFila(S.dados.diesel); S.dados.chegadas = await ajustarChegadasComFila(S.dados.chegadas || []); ultimaAtualizacao = Date.now(); localStorage.setItem('sitio_dados', JSON.stringify(S.dados)); montarMenu(); verificarAvisoReceitas(); verificarAvisoHidrometro(); }
+    if (r.sucesso) { S.dados = r; S.dadosFrescos = true; if (r.perfil) { S.perfil = r.perfil; localStorage.setItem('sitio_perfil', S.perfil); } await descontarFilaReceitas(S.dados.receitas); S.dados.lavagens = await ajustarLavagensComFila(S.dados.lavagens || []); S.dados.diesel = await dieselComFila(S.dados.diesel); S.dados.chegadas = await ajustarChegadasComFila(S.dados.chegadas || []); ultimaAtualizacao = Date.now(); limparProdTmp(); localStorage.setItem('sitio_dados', JSON.stringify(S.dados)); montarMenu(); verificarAvisoReceitas(); verificarAvisoHidrometro(); }
   } catch (e) { /* sem sinal: segue com o que já está guardado */ }
 }
 
@@ -412,7 +415,7 @@ const MODULOS = [
 
   { id: 'hidrorepelente', nome: 'Hidrorrepelente (lavagem EPI)', icone: 'ph-shield-check',
     validar: V => { const l = lavagemSel(V); return l && V.resp !== l.aplicador ? `A lavagem precisa ser de ${l.aplicador}, que fez a aplicação.` : null; },
-    aoSalvar: V => { if (V.refExec) S.dados.lavagens = lavagens().filter(l => l.idExec !== V.refExec); renderAlertaReceitas(); },
+    aoSalvar: V => { if (V.refExec) S.dados.lavagens = lavagens().filter(l => l.idExec !== V.refExec); if (V.resp) registrarLavagemLocal(V.resp, V.data); renderAlertaReceitas(); },
     campos: [
       // Depois de cada aplicação a lavagem é obrigatória: o app puxa o fim da aplicação (data, talhão e quem aplicou) e trava a data.
       { k: 'refExec', t: 'select', l: 'Aplicação que terminou (lavagem obrigatória)', opt: true, showIf: () => lavagens().length > 0,
@@ -423,10 +426,8 @@ const MODULOS = [
       { k: 'talhao', t: 'select', l: 'Talhão', opts: ['TALHÃO 1', 'TALHÃO 2', 'TALHÃO 3', 'TALHÃO 4'], chaveDe: V => V.refExec, padraoDe: V => (lavagemSel(V) || {}).talhao },
       { ...resp(), chaveDe: V => V.refExec, padraoDe: V => (lavagemSel(V) || {}).aplicador },
       { t: 'info', show: (V, s, E) => {
-        if (!V.resp) return ''; const h = (E.hidrorep || {})[V.resp];
-        const conj = h && h.conjunto === 'Conjunto 1' ? 'Conjunto 2' : 'Conjunto 1';
-        const ult = h && h.n ? h.n[conj] : 0, n = ult ? (ult >= 30 ? 1 : ult + 1) : 1;
-        return `Será registrado: ${conj} · lavagem nº ${n}`;
+        if (!V.resp) return ''; const p = proximaLavagemJS((E.hidrorep || {})[V.resp], V.data);
+        return `Será registrado: ${p.conjunto} · lavagem nº ${p.n}${p.mesmoDia ? ' (mesmo dia da última lavagem: mesma roupa)' : ''}`;
       } },
       assin()
     ] },
@@ -618,7 +619,7 @@ const MODULOS = [
       if (String(V.placa || '').replace(/[^A-Za-z0-9]/g, '').length < 7) return 'Confira a placa: ela tem 7 letras e números.';
     } },
 
-  { id: 'estoque', nome: 'Estoque', icone: 'ph-package', custom: () => abrirEstoque() }
+  { id: 'estoque', nome: 'Estoque', icone: 'ph-package', custom: () => abrirEstoque('menu') }
 ];
 
 // telas de estoque (usam o mesmo motor)
@@ -899,6 +900,38 @@ function renderCampo(f, st, ctx) {
   return w;
 }
 
+// Produto novo digitado numa receita/monitoramento: aparece na lista na hora (antes de o servidor confirmar).
+// Fica com ID "tmp_…"; ao salvar outro lançamento com ele, vai como produto NOVO com o mesmo nome (o servidor não duplica: usa o que já existe).
+const lerProdTmp = () => { try { return JSON.parse(localStorage.getItem('sitio_prod_tmp')) || []; } catch (e) { return []; } };
+const gravarProdTmp = l => { try { localStorage.setItem('sitio_prod_tmp', JSON.stringify(l)); } catch (e) {} };
+function produtosLista() {
+  const reais = S.dados.produtos || [], tmp = lerProdTmp().filter(t => !reais.some(p => normTxt(p.nome) === normTxt(t.nome)));
+  return [...reais, ...tmp].sort((a, b) => a.nome.localeCompare(b.nome));
+}
+function limparProdTmp() { const reais = S.dados.produtos || []; gravarProdTmp(lerProdTmp().filter(t => !reais.some(p => normTxt(p.nome) === normTxt(t.nome)))); }
+// percorre o que vai ser enviado: troca "tmp_" por NOVO + nome e guarda os NOVOS digitados agora
+function prepararProdutosNovos(dados) {
+  const tmp = lerProdTmp(), novos = [];
+  const anda = o => {
+    if (Array.isArray(o)) return o.forEach(anda);
+    if (!o || typeof o !== 'object') return;
+    if (typeof o.id === 'string' && o.id.startsWith('tmp_')) {
+      const t = tmp.find(x => x.id === o.id);
+      if (t) { o.id = 'NOVO'; o.nome = t.nome; o.principio = o.principio || t.principio; o.classe = o.classe || t.classe; }
+    } else if (o.id === 'NOVO' && String(o.nome || '').trim()) {
+      novos.push({ id: 'tmp_' + uid(), nome: String(o.nome).trim(), principio: String(o.principio || '').trim(), classe: String(o.classe || '').trim(), concentracao: String(o.concentracao || '').trim() });
+    }
+    Object.values(o).forEach(anda);
+  };
+  anda(dados);
+  return novos;
+}
+function guardarProdutosNovos(novos) {
+  if (!novos.length) return;
+  const l = lerProdTmp(), reais = S.dados.produtos || [];
+  novos.forEach(n => { if (!l.concat(reais).some(x => normTxt(x.nome) === normTxt(n.nome))) l.push(n); });
+  gravarProdTmp(l);
+}
 // saldo do estoque para mostrar ao lado do produto (o mesmo da aba Posição)
 const saldoDe = id => (S.dados.estoque || []).find(e => e.id && e.id === id);
 const rotuloEstoque = id => { const e = saldoDe(id); return !e ? 'sem estoque' : e.saldo > 0 ? `estoque: ${fmt(e.saldo)} ${e.un}` : `sem estoque (${fmt(e.saldo)} ${e.un})`; };
@@ -922,14 +955,14 @@ function renderProdutos(f, st, ctx, w, rotulo, checa) {
   const psi = f.modo === 'psilideo', rec = f.modo === 'receita';
   const adub = V => rec && V.aplicacao === 'ADUBAÇÃO', pulv = V => !adub(V), novoP = (V, s) => s.id === 'NOVO';
   const campos = () => [
-    { k: 'id', t: 'select', l: 'Produto', opts: () => [...S.dados.produtos.map(p => ({ v: p.id, l: `${p.nome} · ${rotuloEstoque(p.id)}` })), { v: 'NOVO', l: '➕ Outro (produto novo)' }] },
+    { k: 'id', t: 'select', l: 'Produto', opts: () => [...produtosLista().map(p => ({ v: p.id, l: `${p.nome} · ${rotuloEstoque(p.id)}` })), { v: 'NOVO', l: '➕ Outro (produto novo)' }] },
     { t: 'info', show: (V, s) => avisoEstoque(s.id, adub(V) ? s.dosePlanta : null, s.unidade, V) },
     { k: 'nome', t: 'text', l: 'Nome do produto novo', showIf: novoP },
     { k: 'principio', t: 'text', l: 'Princípio ativo', showIf: novoP },
     { k: 'classe', t: 'select', l: 'Classe toxicológica', outro: true, opts: () => S.dados.classes, showIf: novoP },
-    { t: 'info', show: (V, s) => { const p = S.dados.produtos.find(x => x.id === s.id); return p ? `Princípio ativo: ${p.principio || '-'}\nClasse: ${p.classe || '-'}${rec ? '\nConcentração salva: ' + (p.concentracao || 'ainda não cadastrada') : ''}` : ''; } },
+    { t: 'info', show: (V, s) => { const p = produtosLista().find(x => x.id === s.id); return p ? `Princípio ativo: ${p.principio || '-'}\nClasse: ${p.classe || '-'}${rec ? '\nConcentração salva: ' + (p.concentracao || 'ainda não cadastrada') : ''}` : ''; } },
     ...(rec ? [{ k: 'concentracao', t: 'text', l: 'Concentração (ex.: 18 EC, 250 g/L)', preChave: (V, s) => s.id,
-      pre: (V, E, s) => { const p = S.dados.produtos.find(x => x.id === s.id); return p ? p.concentracao : ''; } }] : []),
+      pre: (V, E, s) => { const p = produtosLista().find(x => x.id === s.id); return p ? p.concentracao : ''; } }] : []),
     { k: 'dosagem', t: 'number', l: rec ? 'Dosagem (por bomba)' : 'Dosagem', showIf: pulv },
     { k: 'dosePlanta', t: 'number', l: 'Dose por planta', showIf: adub },
     { k: 'unidade', t: 'select', l: 'Unidade', opts: UNID },
@@ -987,10 +1020,12 @@ function montarForm(m, container, onSalvo) {
     btn.disabled = true;
     const id = uid();
     const payload = { acao: 'salvar', modulo: m.id, id_transacao: id, dados: Object.assign(JSON.parse(JSON.stringify(ctx.V)), m.extraDados || {}), novasListas: ctx.persist.map(f => f()).filter(Boolean) };
+    const produtosNovos = prepararProdutosNovos(payload.dados);
     if (!(await guardar({ id_transacao: id, payload, criado: Date.now(), titulo: m.nome, fp }))) { btn.disabled = false; return; }
+    guardarProdutosNovos(produtosNovos);
     (payload.novasListas).forEach(n => { const l = S.dados.listas[n.lista] = S.dados.listas[n.lista] || []; if (!l.includes(n.valor)) l.push(n.valor); });
     if (m.aoSalvar) { try { m.aoSalvar(ctx.V, id); } catch (e) {} }
-    toast('Guardado no celular ✔ Envia sozinho quando tiver internet');
+    toast(m.msgSalvo || 'Guardado no celular ✔ Envia sozinho quando tiver internet');
     onSalvo(); sincronizar();
   };
   container.append(btn);
@@ -1544,12 +1579,7 @@ function lavagemDeEnvio(dados, idTransacao) {
 }
 // a lista vem do servidor; o que está na fila do celular (aplicações e lavagens ainda não enviadas) é aplicado por cima
 async function ajustarLavagensComFila(lista) {
-  const fila = await DB.todos();
-  fila.forEach(i => {
-    if (i.status === 'erro' || !i.payload || i.payload.modulo !== 'aplicacao_execucao') return;
-    const l = lavagemDeEnvio(i.payload.dados, i.payload.id_transacao);
-    if (l && !lista.some(x => x.idExec === l.idExec)) lista.push(l);
-  });
+  const fila = await DB.todos();   // a aplicação que está na fila não gera pendência: a lavagem é lançada sozinha quando ela chega ao servidor
   fila.forEach(i => {
     if (i.status === 'erro' || !i.payload || i.payload.modulo !== 'hidrorepelente' || !i.payload.dados.refExec) return;
     const k = lista.findIndex(x => x.idExec === i.payload.dados.refExec); if (k >= 0) lista.splice(k, 1);
@@ -1567,6 +1597,23 @@ function renderAlertaLavagem() {
     el('small', {}, `${rotuloLavagem(pend[0])}. Sem isso, não dá para lançar outra aplicação.`)),
     el('span', { class: 'prio' }, 'Obrigatória'));
 }
+// mesma regra do servidor: no mesmo dia, mesma roupa e mesmo número; em outro dia, troca de roupa e soma 1 (depois da 30ª volta para 1)
+function proximaLavagemJS(h, dia) {
+  dia = String(dia || hoje()).slice(0, 10);
+  if (!h || !h.conjunto) return { conjunto: 'Conjunto 1', n: 1 };
+  const nDe = c => (h.n || {})[c] || 0;
+  if (h.data && h.data === dia) return { conjunto: h.conjunto, n: nDe(h.conjunto) || 1, mesmoDia: true };
+  const conjunto = h.conjunto === 'Conjunto 1' ? 'Conjunto 2' : 'Conjunto 1', u = nDe(conjunto);
+  return { conjunto, n: u ? (u >= 30 ? 1 : u + 1) : 1 };
+}
+function registrarLavagemLocal(resp, dia) {
+  const E = S.dados.estado = S.dados.estado || {}; E.hidrorep = E.hidrorep || {};
+  const h = E.hidrorep[resp] = E.hidrorep[resp] || { conjunto: '', n: {}, data: '' };
+  const p = proximaLavagemJS(h, dia); if (h.data && String(dia) < h.data) return;
+  h.conjunto = p.conjunto; h.data = String(dia).slice(0, 10); h.n = h.n || {}; h.n[p.conjunto] = p.n;
+  try { localStorage.setItem('sitio_dados', JSON.stringify(S.dados)); } catch (e) {}
+}
+function previaLavagemLocal(V) { const l = lavagemDeEnvio(V, 'x'); if (l) registrarLavagemLocal(l.aplicador, l.data); }
 function lembrarLavagem(l) {
   const modal = $('#aviso-lavagem'); if (!modal || !l) return;
   const fechar = () => { modal.hidden = true; modal.replaceChildren(); };
@@ -1944,29 +1991,47 @@ function moduloAplicar(r) {
     // quem tem lavagem da roupa pendente não lança outra aplicação
     validar: V => { const atual = (S.dados.receitas || []).find(x => x.id === r.id); if (atual && (atual.versao || 0) !== (r.versao || 0)) return 'O técnico editou esta receita depois que você a abriu. Volte às receitas e abra de novo.';
       if (manejo) return null; const p = lavagensDe(V.aplicador); return p.length ? `${V.aplicador.split(' ')[0]} tem lavagem da roupa pendente (${rotuloLavagem(p[0])}). Lance a lavagem no Hidrorrepelente antes de uma nova aplicação.` : null; },
-    aoSalvar: (V, idTransacao) => {
+    msgSalvo: manejo ? null : 'Guardado ✔ A lavagem do hidrorrepelente é lançada sozinha quando a aplicação for enviada',
+    aoSalvar: V => {
       descontarPares(S.dados.receitas, V);
-      const l = manejo ? null : lavagemDeEnvio(V, idTransacao);   // a lavagem passa a ser obrigatória
-      if (l) { S.dados.lavagens = [...lavagens().filter(x => x.idExec !== l.idExec), l]; setTimeout(() => lembrarLavagem(l), 600); }
+      if (!manejo) previaLavagemLocal(V);   // a próxima lavagem já aparece com a roupa certa, mesmo antes de enviar
       renderAlertaReceitas();
     } };
 }
 
 /* ---------- estoque ---------- */
-let abaEstoque = 'posicao', produtoEntrada = null, dieselMedindo = false;
+let abaEstoque = 'menu', produtoEntrada = null, dieselMedindo = false;
+// Telas do estoque: aparecem como blocos, iguais aos do menu principal
+const SECOES_ESTOQUE = [
+  { id: 'posicao', nome: 'Estoque atual', icone: 'package', sub: () => { const n = (S.dados.estoque || []).length; return n ? `${n} ${n === 1 ? 'produto' : 'produtos'}` : ''; } },
+  { id: 'resumo', nome: 'Relatório do mês', icone: 'file', sub: () => 'Uso por talhão e relatório Word' },
+  { id: 'entrada', nome: 'Aprovação de notas', icone: 'list-check', sub: () => { const n = chegadas().length; return n ? `${n} para aprovar` : 'Nada para aprovar'; }, alerta: () => chegadas().length > 0 },
+  { id: 'diesel', nome: 'Estoque diesel', icone: 'gas-pump', sub: () => nivelDiesel(S.dados.diesel) === 'sem-base' ? 'Tanque sem medição' : `${fmt(S.dados.diesel.litros, 0)} L no tanque`, alerta: dieselEmAlerta },
+  { id: 'caixas', nome: 'Caixas', icone: 'boxes', sub: () => S.dados.caixas ? `${S.dados.caixas.naFazenda} na fazenda` : '' },
+  { id: 'book', nome: 'Book', icone: 'book', sub: () => { const t = produtosBook(), f = t.filter(temFicha).length; return t.length ? `${f} de ${t.length} com ficha` : ''; } }
+];
 function abrirEstoque(aba) {
   if (aba) abaEstoque = aba;
   mostrar('tela-estoque');
-  const abas = $('#estoque-abas'); abas.replaceChildren();
-  [['posicao', 'Posição'], ['resumo', 'Resumo'], ['entrada', 'Chegou produto'], ['diesel', 'Diesel'], ['caixas', 'Caixas'], ['book', 'Book']].forEach(([id, nome]) =>
-    abas.append(el('button', { class: id === abaEstoque ? 'on' : '', onclick: () => { produtoEntrada = null; dieselMedindo = false; abrirEstoque(id); } }, nome)));
+  const sec = SECOES_ESTOQUE.find(x => x.id === abaEstoque);
+  $('#tela-estoque .topo strong').textContent = sec ? sec.nome : 'Estoque';
+  $('#tela-estoque [data-voltar]').onclick = () => { if (abaEstoque !== 'menu') { produtoEntrada = null; dieselMedindo = false; subCaixas = null; abrirEstoque('menu'); } else irMenu(); };
+  const abas = $('#estoque-abas'); abas.replaceChildren(); abas.hidden = true;
   const root = $('#estoque-root');
-  if (abaEstoque === 'entrada') { if (produtoEntrada) montarForm(formNota(produtoEntrada), root, () => { produtoEntrada = null; abrirEstoque('posicao'); }); else renderChegou(root); }
-  else if (abaEstoque === 'diesel') { if (dieselMedindo) montarForm(FORM_MEDICAO_DIESEL, root, () => { dieselMedindo = false; abrirEstoque('diesel'); }); else renderDiesel(root); }
-  else if (abaEstoque === 'caixas') renderCaixas(root);
-  else if (abaEstoque === 'book') renderBook(root);
-  else if (abaEstoque === 'resumo') renderResumo(root);
-  else renderPosicao(root);
+  root.replaceChildren();
+  if (abaEstoque === 'menu') {
+    root.append(el('div', { class: 'menu menu-estoque' }, SECOES_ESTOQUE.map(x => el('button', { class: 'mod' + (x.alerta && x.alerta() ? ' alerta' : ''), onclick: () => abrirEstoque(x.id) },
+      el('span', { class: 'ic' }, ico(x.icone)), el('b', {}, x.nome), el('small', {}, x.sub() || '')))));
+    return;
+  }
+  root.append(el('button', { type: 'button', class: 'link', onclick: () => { produtoEntrada = null; dieselMedindo = false; subCaixas = null; abrirEstoque('menu'); } }, '← Voltar ao estoque'));
+  const corpo = el('div'); root.append(corpo);
+  if (abaEstoque === 'entrada') { if (produtoEntrada) montarForm(formNota(produtoEntrada), corpo, () => { produtoEntrada = null; abrirEstoque('posicao'); }); else renderChegou(corpo); }
+  else if (abaEstoque === 'diesel') { if (dieselMedindo) montarForm(FORM_MEDICAO_DIESEL, corpo, () => { dieselMedindo = false; abrirEstoque('diesel'); }); else renderDiesel(corpo); }
+  else if (abaEstoque === 'caixas') renderCaixas(corpo);
+  else if (abaEstoque === 'book') renderBook(corpo);
+  else if (abaEstoque === 'resumo') renderResumo(corpo);
+  else renderPosicao(corpo);
 }
 
 // unidades: tudo é comparado na unidade-base (mL, g, un). Estoque em L e uso em mL se compensam.
