@@ -21,10 +21,15 @@
   <section id="tela-acesso" class="tela" hidden>
     <header class="marca"><img src="logo.png" alt="Sítio Santa Izabel"></header>
     <main class="form">
-      <h2 style="margin:18px 0 4px">Código de acesso</h2>
-      <p class="sub" style="margin:0 0 12px">Digite o código que você recebeu. Ele fica guardado neste aparelho, e você só precisa digitar uma vez.</p>
+      <h2 style="margin:18px 0 4px">Entrar</h2>
+      <p class="sub" style="margin:0 0 4px">Digite seu usuário e senha. O celular guarda o acesso: você só entra de novo se tocar em "sair".</p>
       <div class="campo">
-        <input id="campo-codigo" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="12" style="text-transform: uppercase; letter-spacing: 2px; font-size: 20px; text-align: center">
+        <label class="rot" for="campo-usuario">Usuário</label>
+        <input id="campo-usuario" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: ocimar">
+      </div>
+      <div class="campo">
+        <label class="rot" for="campo-senha">Senha</label>
+        <input id="campo-senha" type="password" autocomplete="current-password">
       </div>
       <p id="acesso-msg" class="erro-msg" hidden></p>
       <button id="btn-acesso" class="btn" type="button">Entrar</button>
