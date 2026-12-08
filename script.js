@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v36';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v38';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -151,7 +151,7 @@ async function sincronizar(forcarDados) {
       let r;
       try { r = await api({ ...item.payload }); } catch (e) { break; }   // sem sinal ou resposta ruim: tenta depois
       if (r.sucesso) { lembrarEnviado(item); await DB.del(item.id_transacao); enviou = true; }
-      else if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado ou o código mudou. Digite o código novo. O que você já lançou continua guardado no celular.'); break; }
+      else if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado. Entre com usuário e senha. O que você já lançou continua guardado no celular.'); break; }
       else if (r.codigo === 'TEMP') break;
       else { item.status = 'erro'; item.erro = r.erro || 'Erro desconhecido'; await DB.put(item); }
     }
@@ -164,7 +164,7 @@ async function atualizarDados() {
   try {
     if ((await DB.todos()).some(i => i.status !== 'erro')) return;   // com envios pendentes, não troca a lista local
     const r = await apiGet({ acao: 'dados' });
-    if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado ou o código mudou. Digite o código novo.'); return; }
+    if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado. Entre com usuário e senha.'); return; }
     if (r.sucesso) { S.dados = r; S.dadosFrescos = true; if (r.perfil) { S.perfil = r.perfil; localStorage.setItem('sitio_perfil', S.perfil); } await descontarFilaReceitas(S.dados.receitas); S.dados.lavagens = await ajustarLavagensComFila(S.dados.lavagens || []); S.dados.diesel = await dieselComFila(S.dados.diesel); S.dados.chegadas = await ajustarChegadasComFila(S.dados.chegadas || []); ultimaAtualizacao = Date.now(); limparProdTmp(); localStorage.setItem('sitio_dados', JSON.stringify(S.dados)); montarMenu(); verificarAvisoReceitas(); verificarAvisoHidrometro(); }
   } catch (e) { /* sem sinal: segue com o que já está guardado */ }
 }
@@ -189,28 +189,51 @@ function pedirAcesso(msg) {
   localStorage.removeItem('sitio_codigo'); localStorage.removeItem('sitio_nome'); localStorage.removeItem('sitio_perfil'); S.perfil = 'todos';
   mostrar('tela-acesso');
   const m = $('#acesso-msg'); m.textContent = msg || ''; m.hidden = !msg;
-  setTimeout(() => { const i = $('#campo-codigo'); if (i) i.focus(); }, 100);
+  setTimeout(() => { const i = $('#campo-usuario'); if (i) i.focus(); }, 100);
 }
-async function entrarComCodigo() {
-  const campo = $('#campo-codigo'), m = $('#acesso-msg'), btn = $('#btn-acesso');
-  const cod = campo.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function entrarComCodigo() {   // usuário e senha
+  const cu = $('#campo-usuario'), cs = $('#campo-senha'), m = $('#acesso-msg'), btn = $('#btn-acesso');
+  const usuario = cu.value.trim(), senha = cs.value;
   m.hidden = true;
-  if (cod.length < 6) { m.textContent = 'Digite o código completo.'; m.hidden = false; return; }
+  if (!usuario || !senha) { m.textContent = 'Digite o usuário e a senha.'; m.hidden = false; return; }
   btn.disabled = true; btn.textContent = 'Conferindo…';
   try {
-    S.codigo = cod;
-    const r = await apiGet({ acao: 'ping' });
-    if (!r.sucesso) throw new Error(r.codigo === 'AUTH' ? 'Código inválido ou desativado.' : (r.erro || 'Erro ao conferir o código.'));
-    S.nome = r.nome || ''; S.perfil = r.perfil || 'todos';
-    localStorage.setItem('sitio_codigo', cod); localStorage.setItem('sitio_nome', S.nome); localStorage.setItem('sitio_perfil', S.perfil);
-    campo.value = '';
+    const r = await fetchJSON(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ acao: 'login', usuario, senha }) });
+    if (!r.sucesso) throw new Error(r.erro || 'Não foi possível entrar.');
+    S.codigo = r.codigo; S.nome = r.nome || ''; S.perfil = r.perfil || 'todos';
+    localStorage.setItem('sitio_codigo', S.codigo); localStorage.setItem('sitio_nome', S.nome); localStorage.setItem('sitio_perfil', S.perfil);
+    cs.value = '';
     iniciarApp();
   } catch (e) {
     S.codigo = '';
-    m.textContent = /fetch|Failed|abort/i.test(e.message) ? 'Sem internet. Para o primeiro acesso é preciso estar conectado.' : e.message;
+    m.textContent = /fetch|Failed|abort|JSON/i.test(e.message) ? 'Sem internet. Para entrar é preciso estar conectado.' : e.message;
     m.hidden = false;
   }
   btn.disabled = false; btn.textContent = 'Entrar';
+}
+// troca de senha (rodapé do menu)
+function abrirTrocaSenha() {
+  if (!String(S.codigo).startsWith('S:')) return toast('Saia e entre com usuário e senha para poder trocar a senha.', 'erro');
+  const fundo = el('div', { class: 'modal-rec' });
+  const atual = el('input', { type: 'password', autocomplete: 'current-password' }), nova = el('input', { type: 'password', autocomplete: 'new-password' }), conf = el('input', { type: 'password', autocomplete: 'new-password' });
+  const msg = el('p', { class: 'erro-msg', hidden: true });
+  const ok = el('button', { type: 'button', class: 'btn' }, 'Trocar a senha');
+  ok.onclick = async () => {
+    msg.hidden = true;
+    if (nova.value.length < 4) { msg.textContent = 'A senha nova precisa ter pelo menos 4 caracteres.'; msg.hidden = false; return; }
+    if (nova.value !== conf.value) { msg.textContent = 'A confirmação não é igual à senha nova.'; msg.hidden = false; return; }
+    ok.disabled = true;
+    try {
+      const r = await api({ acao: 'trocar_senha', atual: atual.value, nova: nova.value });
+      if (!r.sucesso) throw new Error(r.erro || 'Não foi possível trocar a senha.');
+      fundo.remove(); toast('Senha trocada ✔');
+    } catch (e) { msg.textContent = /fetch|Failed|abort/i.test(e.message) ? 'Sem internet agora.' : e.message; msg.hidden = false; ok.disabled = false; }
+  };
+  fundo.append(el('div', { class: 'cx' }, el('h2', {}, 'Trocar a senha'),
+    el('label', { class: 'rot' }, 'Senha atual'), atual, el('label', { class: 'rot', style: 'margin-top:10px' }, 'Senha nova'), nova,
+    el('label', { class: 'rot', style: 'margin-top:10px' }, 'Repita a senha nova'), conf, msg, ok,
+    el('button', { type: 'button', class: 'btn sec', onclick: () => fundo.remove() }, 'Cancelar')));
+  document.body.append(fundo); atual.focus();
 }
 // Baixa de novo as listas da planilha (produtos, motoristas, etc.). Só roda sem envios esperando, para não apagar o que ainda não foi enviado.
 async function atualizarListas() {
@@ -219,7 +242,7 @@ async function atualizarListas() {
   await atualizarDados(); toast('Listas atualizadas ✔');
 }
 function sairDoAparelho() {
-  if (!confirm('Sair deste aparelho? Você vai precisar digitar o código de novo. O que ainda não foi enviado continua guardado.')) return;
+  if (!confirm('Sair deste aparelho? Você vai precisar digitar o usuário e a senha de novo. O que ainda não foi enviado continua guardado.')) return;
   pedirAcesso();
 }
 
@@ -1055,10 +1078,22 @@ const SECOES_MENU = [
   { titulo: 'Expedição', ids: ['expedicao'] },
   { titulo: 'Estoque', ids: ['estoque'] }
 ];
+// O que cada perfil vê no menu (o perfil vem da aba Usuarios). Para mudar, edite só esta lista.
+const PERFIS_MENU = {
+  agronomo: { so: ['receita', 'receitas_abertas', 'bichofurao', 'mapa_bf'] },
+  aplicador: { menos: ['receita'] },   // vê as Receitas em aberto só para consultar (editar e cancelar são do agrônomo)
+  adm: {}, proprietario: {}, todos: {},
+  tecnico: { menos: ['manejo'] }   // perfil antigo (código de acesso)
+};
+function podeVer(id) {
+  const p = PERFIS_MENU[S.perfil] || {};
+  if (p.so) return p.so.includes(id);
+  return !(p.menos || []).includes(id);
+}
 function montarMenu() {
   renderAlertaReceitas();
   const g = $('#grid-modulos'); g.replaceChildren();
-  const visivel = m => !(['receita', 'receitas_abertas'].includes(m.id) && S.perfil === 'aplicador') && !(m.id === 'manejo' && S.perfil === 'tecnico');
+  const visivel = m => podeVer(m.id);
   const bloco = m => el('button', { class: 'mod' + classeAlertaModulo(m), onclick: () => abrirModulo(m) },
     el('span', { class: 'ic' }, ico(m.icone.replace('ph-', ''))), el('b', {}, m.nome), el('small', {}, ultimoTexto(m)));
   const porId = Object.fromEntries(MODULOS.map(m => [m.id, m]));
@@ -1070,6 +1105,7 @@ function montarMenu() {
   if (sobras.length) secao(++n, 'Outros', sobras);   // garantia: um bloco que não está em nenhuma seção não some
   g.append(el('p', { class: 'versao' }, `Versão ${APP_VERSAO}${S.nome ? ' · ' + S.nome : ''} · `,
     el('button', { type: 'button', class: 'link', style: 'margin:0;padding:0;font-size:12px', onclick: atualizarListas }, 'atualizar listas'), ' · ',
+    el('button', { type: 'button', class: 'link', style: 'margin:0;padding:0;font-size:12px', onclick: abrirTrocaSenha }, 'trocar senha'), ' · ',
     el('button', { type: 'button', class: 'link', style: 'margin:0;padding:0;font-size:12px', onclick: sairDoAparelho }, 'sair')));
 }
 
@@ -1182,7 +1218,7 @@ function textoEmbalagem(c) {
 }
 function renderAlertaChegadas() {
   const box = $('#alerta-chegadas'); if (!box) return;
-  const n = chegadas().length;
+  const n = podeVer('estoque') ? chegadas().length : 0;
   if (!n) { box.hidden = true; return; }
   box.hidden = false; box.className = 'alerta-rec prio-3';
   box.replaceChildren(el('span', { class: 'alerta-txt' },
@@ -1486,7 +1522,7 @@ function linkDiesel(qtd) {
 function renderAlertaDiesel() {
   const box = $('#alerta-diesel'); if (!box) return;
   const n = nivelDiesel(S.dados.diesel);
-  if (n !== 'amarelo' && n !== 'vermelho') { box.hidden = true; return; }
+  if ((n !== 'amarelo' && n !== 'vermelho') || !podeVer('estoque')) { box.hidden = true; return; }
   const d = S.dados.diesel;
   box.hidden = false; box.className = 'alerta-rec ' + (n === 'vermelho' ? 'prio-0' : 'prio-2');
   box.replaceChildren(el('span', { class: 'alerta-txt' },
@@ -1642,7 +1678,7 @@ const classeAlertaModulo = m => ((m.id === 'estoque' && (dieselEmAlerta() || che
 /* =========================================================
    RECEITA (técnico) E APLICAÇÃO (aplicador)
    ========================================================= */
-const recebeAviso = () => S.perfil !== 'tecnico';   // o técnico lança as receitas: não precisa do aviso de "nova receita"
+const recebeAviso = () => !['tecnico', 'agronomo'].includes(S.perfil);   // o técnico lança as receitas: não precisa do aviso de "nova receita"
 const receitasOrdenadas = () => [...(S.dados.receitas || [])].sort((a, b) => ORDEM_PRIO.indexOf(a.prioridade) - ORDEM_PRIO.indexOf(b.prioridade) || String(a.prazo).localeCompare(String(b.prazo)));
 // o aviso de "nova receita" também vale quando o técnico EDITA uma receita: a chave muda a cada edição (a receita sem edição mantém a chave antiga: o id)
 const chaveVista = r => r.versao ? `${r.id}#${r.versao}` : r.id;
@@ -1748,7 +1784,7 @@ async function atualizarReceitas() {
   if (!navigator.onLine || !S.codigo) return;
   try {
     const r = await apiGet({ acao: 'receitas' });
-    if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado ou o código mudou. Digite o código novo.'); return; }
+    if (r.codigo === 'AUTH') { pedirAcesso('Seu acesso foi encerrado. Entre com usuário e senha.'); return; }
     if (!r.sucesso) return;
     const lista = r.receitas || [];
     await descontarFilaReceitas(lista);
@@ -1785,7 +1821,8 @@ function abrirReceitasAbertas() {
   const root = $('#form-root'); root.replaceChildren();
   const lista = receitasOrdenadas();
   if (!lista.length) { root.append(el('p', { class: 'sub' }, 'Nenhuma receita em aberto. Todas foram aplicadas ou canceladas.')); return; }
-  root.append(el('p', { class: 'sub' }, 'Receitas que ainda têm talhão para aplicar. Você pode editar a receita (produtos, doses, talhões, método, prioridade...) ou cancelá-la, inteira ou só um talhão. O aplicador é avisado de tudo.'));
+  root.append(el('p', { class: 'sub' }, S.perfil === 'aplicador' ? 'Receitas que ainda têm talhão para aplicar. Toque em "Abrir para aplicar" para lançar a aplicação.'
+    : 'Receitas que ainda têm talhão para aplicar. Você pode editar a receita (produtos, doses, talhões, método, prioridade...) ou cancelá-la, inteira ou só um talhão. O aplicador é avisado de tudo.'));
   lista.forEach(r => root.append(cartaoCancelavel(r)));
 }
 function cartaoCancelavel(r) {
@@ -1816,10 +1853,12 @@ function cartaoCancelavel(r) {
     el('span', { class: 'sub' }, `Prazo ${fmtData(r.prazo)}${atrasada(r) ? ' (atrasada)' : ''} · ${r.id}`),
     r.editada ? el('details', { style: 'margin-top:6px' }, el('summary', {}, `Editada em ${r.editada.em} por ${r.editada.por}`), el('div', { class: 'sub' }, r.editada.mudancas.map(m => el('div', {}, '• ' + m)))) : null,
     r.edicaoPendente ? el('span', { class: 'sub', style: 'display:block;margin-top:6px' }, 'Edição guardada: a receita aparece atualizada quando o envio terminar.') : null,
-    el('div', { class: 'duplo', style: 'margin-top:8px' },
-      el('button', { type: 'button', class: 'btn', disabled: r.edicaoPendente ? true : null, onclick: () => abrirEdicaoReceita(r) }, 'Editar receita'),
-      el('button', { type: 'button', class: 'btn sec', onclick: () => { painel.hidden = !painel.hidden; } }, 'Cancelar…')),
-    painel);
+    S.perfil === 'aplicador'
+      ? el('button', { type: 'button', class: 'btn', style: 'margin-top:8px', onclick: () => abrirReceita(r) }, 'Abrir para aplicar')
+      : el('div', { class: 'duplo', style: 'margin-top:8px' },
+          el('button', { type: 'button', class: 'btn', disabled: r.edicaoPendente ? true : null, onclick: () => abrirEdicaoReceita(r) }, 'Editar receita'),
+          el('button', { type: 'button', class: 'btn sec', onclick: () => { painel.hidden = !painel.hidden; } }, 'Cancelar…')),
+    S.perfil === 'aplicador' ? null : painel);
 }
 
 
@@ -2222,7 +2261,8 @@ async function abrirPendencias() {
 document.addEventListener('DOMContentLoaded', () => {
   $('#status-sync').onclick = abrirPendencias;
   $('#btn-acesso').onclick = entrarComCodigo;
-  $('#campo-codigo').addEventListener('keydown', e => { if (e.key === 'Enter') entrarComCodigo(); });
+  $('#campo-usuario').addEventListener('keydown', e => { if (e.key === 'Enter') $('#campo-senha').focus(); });
+  $('#campo-senha').addEventListener('keydown', e => { if (e.key === 'Enter') entrarComCodigo(); });
   document.querySelectorAll('[data-voltar]').forEach(b => b.onclick = irMenu);
   window.addEventListener('online', () => sincronizar()); window.addEventListener('offline', renderStatus);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
