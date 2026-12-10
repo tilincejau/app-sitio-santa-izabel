@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v39';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v40';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -1896,25 +1896,24 @@ function abrirEdicaoReceita(r) {
   root.prepend(el('button', { type: 'button', class: 'link', onclick: abrirReceitasAbertas }, '← Voltar às receitas em aberto'));
 }
 
-// ---- tela do aplicador ----
+// ---- tela do aplicador: o receituário com todas as receitas; toca em "Aplicar esta receita" ----
 function abrirAplicar() {
-  mostrar('tela-form'); S.tela = 'aplicar-lista'; S.receitaAberta = null; $('#form-titulo').textContent = 'Aplicação (receitas)'; $('#form-ultimos').hidden = true;
+  mostrar('tela-form'); S.tela = 'aplicar-lista'; S.receitaAberta = null; $('#form-titulo').textContent = 'Receituário de aplicação'; $('#form-ultimos').hidden = true;
   marcarReceitasVistas();
   const root = $('#form-root'); root.replaceChildren();
   const lista = receitasOrdenadas();
-  if (!lista.length) { root.append(el('p', { class: 'sub' }, 'Nenhuma receita para aplicar agora. Quando o técnico lançar uma, ela aparece aqui e o aviso surge no menu.')); return; }
+  if (!lista.length) { root.append(el('p', { class: 'sub' }, 'Nenhuma receita para aplicar agora. Quando o agrônomo lançar uma, ela aparece aqui e o aviso surge no menu.')); return; }
   if (lavagensDoUsuario().length) root.append(el('div', { class: 'cartao erro' }, el('strong', {}, 'Lavagem da roupa pendente'), el('p', {}, rotuloLavagem(lavagensDoUsuario()[0])),
     el('button', { type: 'button', class: 'btn', onclick: () => abrirModulo(moduloHidrorep()) }, 'Lançar a lavagem agora')));
-  root.append(el('p', { class: 'sub' }, 'Toque na receita que você vai aplicar. As mais urgentes ficam no topo.'));
-  lista.forEach(r => {
-    const talh = [...new Set(r.pendentes.map(p => p.talhao.replace('TALHÃO ', '')))].join(', ');
-    root.append(el('button', { type: 'button', class: 'cartao-rec prio-' + Math.max(0, ORDEM_PRIO.indexOf(r.prioridade)), onclick: () => abrirReceita(r) },
-      el('span', { class: 'prio' }, rotuloPrio(r.prioridade)),
-      el('strong', {}, `${r.aplicacao}${r.tipo ? ' · ' + r.tipo : ''}`),
-      el('span', { class: 'sub' }, `Talhão ${talh} · prazo ${fmtData(r.prazo)}${atrasada(r) ? ' (atrasada)' : ''}`),
-      r.editada ? el('span', { class: 'chip chip-falta', style: 'align-self:flex-start;margin:4px 0' }, 'Editada pelo técnico') : null,
-      el('span', { class: 'sub' }, r.id)));
-  });
+  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF para imprimir (todas as receitas)');
+  pdf.onclick = () => baixarReceituarioPdf('', pdf);
+  root.append(el('div', { class: 'receituario' },
+    el('h3', {}, 'Receituário de Aplicação'), el('div', { class: 'sub' }, `${lista.length} ${lista.length === 1 ? 'receita em aberto' : 'receitas em aberto'} · as mais urgentes primeiro`),
+    cabecalhoRec(lista), ...lista.map(r => secaoReceita(r, true)),
+    lista.length > 1 ? el('h4', { class: 'rec-soma' }, 'Total de produtos — soma de todas as receitas') : null,
+    lista.length > 1 ? somaProdutos(lista) : null,
+    el('p', { class: 'sub' }, 'Total da pulverização = dose por tanque × nº de tanques (vazão × hectares ÷ volume do tanque; cada área conta como metade do talhão). Adubação = pés × dose por planta. É estimativa: confira antes de comprar.'),
+    pdf));
 }
 function abrirReceita(r) {
   if (r.aplicacao !== 'MANEJO OPERACIONAL' && lavagensDoUsuario().length) return mostrarBloqueioLavagem(lavagensDoUsuario()[0]);   // lavar a roupa antes de nova aplicação
@@ -1967,86 +1966,117 @@ function resumoReceita(r) {
   return linhas.join('\n');
 }
 
-/* ---------- receituário simplificado (o mesmo do PDF): para conferir, comprar e aplicar ---------- */
+/* ---------- receituário (o mesmo do PDF): todas as receitas juntas, por talhão, e a soma dos produtos ---------- */
 const recNumJS = v => { const m = String(v ?? '').replace(',', '.').match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
-function recQtdJS(q, un) {
-  un = String(un || '').toUpperCase(); const b = paraBaseJS(q, un), f = n => fmt(Math.round(n * 1000) / 1000, 3);
-  if (b.g === 'vol') return b.v >= 1000 ? `${f(b.v / 1000)} L` : `${f(b.v)} mL`;
-  if (b.g === 'mass') return b.v >= 1000 ? `${f(b.v / 1000)} kg` : `${f(b.v)} g`;
-  return `${f(q)} ${un === 'UN' ? 'un' : un.toLowerCase()}`;
+const recNA = v => !String(v || '').trim() || /^n\s*\/?\s*a$/i.test(String(v).trim());
+function recTxtBase(v, g) {
+  const f = n => fmt(Math.round(n * 1000) / 1000, 3);
+  if (g === 'vol') return Math.abs(v) >= 1000 ? `${f(v / 1000)} L` : `${f(v)} mL`;
+  if (g === 'mass') return Math.abs(v) >= 1000 ? `${f(v / 1000)} kg` : `${f(v)} g`;
+  return `${f(v)} un`;
+}
+const recQtdJS = (q, un) => { const b = paraBaseJS(q, un); return recTxtBase(b.v, b.g); };
+function recTalhoesTxt(pares) {
+  const t = [...new Set(pares.map(p => p.talhao.replace('TALHÃO ', '')))].sort();
+  return (t.length > 1 ? 'Talhões ' : 'Talhão ') + t.join(', ').replace(/, ([^,]*)$/, ' e $1');
+}
+function recAreasTxt(pares) {
+  const por = {}; pares.forEach(p => (por[p.talhao] = por[p.talhao] || []).push(p.area));
+  const ts = Object.keys(por).sort(), ch = t => por[t].slice().sort().join(' e ');
+  if (ts.length && ts.every(t => ch(t) === ch(ts[0]))) return `${recTalhoesTxt(pares)} (área${por[ts[0]].length > 1 ? 's' : ''} ${ch(ts[0])})`;
+  return ts.map(t => `${t.replace('TALHÃO', 'Talhão')} (${ch(t)})`).join(', ');
 }
 function receituarioDados(r) {
   const adub = r.aplicacao === 'ADUBAÇÃO', vol = recNumJS(r.volume), vazao = recNumJS(r.vazao);
-  const pares = (r.pendentes && r.pendentes.length) ? r.pendentes : [];
+  const pares = r.pendentes || [];
   const ha = pares.reduce((t, p) => t + (infoTalhao(p.talhao).ha || 0) / 2, 0);   // cada área (A ou B) conta como metade do talhão
   const tanques = !adub && vol > 0 && vazao > 0 && ha > 0 ? vazao * ha / vol : null;
   const linhas = (r.produtos || []).map(p => {
-    const cad = (S.dados.produtos || []).find(x => x.id === p.id) || {};
-    const classif = [cad.tipo && cad.tipo !== 'Outros' ? cad.tipo : '', p.principio || cad.principio, (p.classe || cad.classe) ? 'Classe ' + (p.classe || cad.classe) : ''].filter(Boolean).join(' · ');
-    let totalBase = null, a, b, total;
+    const cad = (S.dados.produtos || []).find(x => x.id === p.id) || {}, tipo = cad.tipo && cad.tipo !== 'Outros' ? cad.tipo : '', pa = p.principio || cad.principio || '';
+    const l = { id: p.id, nome: cad.nome || p.nome, classif: tipo && pa ? `${tipo} (${pa})` : (tipo || pa || '') };
     if (adub) {
-      const ts = Object.keys(p.porTalhao || {}).filter(t => !pares.length || pares.some(x => x.talhao === t)).sort();
+      const ts = Object.keys(p.porTalhao || {}).filter(t => pares.some(x => x.talhao === t)).sort();
       const tot = ts.reduce((s2, t) => s2 + (Number(p.porTalhao[t].dose) || 0), 0);
-      a = `${recQtdJS(p.dosePlanta, p.unidade)} por planta`; b = ts.map(t => `${t.replace('TALHÃO ', 'T')}: ${recQtdJS(p.porTalhao[t].dose, p.unidade)}`).join('\n');
-      total = recQtdJS(tot, p.unidade); totalBase = paraBaseJS(tot, p.unidade);
+      l.a = `${recQtdJS(p.dosePlanta, p.unidade)} / planta`; l.b = ts.map(t => `${t.replace('TALHÃO ', 'T')}: ${recQtdJS(p.porTalhao[t].dose, p.unidade)}`).join('\n');
+      l.base = paraBaseJS(tot, p.unidade);
     } else {
-      a = recQtdJS(p.dose, p.unidade); b = vol > 0 ? recQtdJS(p.dose * 100 / vol, p.unidade) : '-';
-      total = tanques ? recQtdJS(p.dose * tanques, p.unidade) : '-'; if (tanques) totalBase = paraBaseJS(p.dose * tanques, p.unidade);
+      l.a = recQtdJS(p.dose, p.unidade); l.b = vol > 0 ? recQtdJS(p.dose * 100 / vol, p.unidade) : '-';
+      l.base = tanques ? paraBaseJS(p.dose * tanques, p.unidade) : null;
     }
-    // estoque x o que a receita vai usar
-    const e = saldoDe(p.id); let est = '', falta = false;
-    if (!e || !(e.saldo > 0)) { est = '⚠ sem estoque'; falta = true; }
-    else {
-      est = `estoque: ${fmt(e.saldo)} ${e.un}`;
-      const tem = paraBaseJS(e.saldo, e.un);
-      if (totalBase && tem.g === totalBase.g && totalBase.v > tem.v) { est += ` · ⚠ falta ${qtdTxt(totalBase.v - tem.v, tem.g)}`; falta = true; }
-    }
-    return { nome: p.nome + (p.concentracao ? ' ' + p.concentracao : ''), classif, a, b, total, est, falta };
+    l.total = l.base ? recTxtBase(l.base.v, l.base.g) : '-';
+    return l;
   });
   return { adub, vol, ha, tanques, linhas };
 }
-async function baixarReceituarioPdf(r, btn) {
+// estoque x quanto vai usar
+function estoqueVsUso(id, base) {
+  const e = saldoDe(id);
+  if (!e || !(e.saldo > 0)) return { txt: base ? `sem estoque · falta ${recTxtBase(base.v, base.g)}` : 'sem estoque', falta: true, estoque: '0' };
+  const tem = paraBaseJS(e.saldo, e.un), est = recTxtBase(tem.v, tem.g);
+  if (base && tem.g === base.g && base.v > tem.v) return { txt: `estoque ${est} · falta ${recTxtBase(base.v - tem.v, base.g)}`, falta: true, estoque: est, faltaTxt: recTxtBase(base.v - tem.v, base.g) };
+  return { txt: `estoque ${est}`, falta: false, estoque: est, faltaTxt: base && tem.g === base.g ? 'não falta' : '-' };
+}
+const tabelaRec = (cab, linhas) => el('table', { class: 'rec-prod' }, el('tr', {}, cab.map(h => el('th', {}, h))), linhas.map(l => el('tr', {}, l.map((c, i) => el('td', i < 2 ? {} : { style: 'white-space:pre' }, c)))));
+const cabecalhoRec = (lista) => {
+  const pares = lista.flatMap(r => r.pendentes || []), vols = [...new Set(lista.filter(r => r.aplicacao !== 'ADUBAÇÃO').map(r => recNumJS(r.volume)).filter(v => v > 0))];
+  const linha = (rot, v) => el('tr', {}, el('td', { class: 'r' }, rot), el('td', {}, v));
+  return el('table', { class: 'rec-cab' }, linha('Produtora', 'Flávia Freitas Pinto Ferreira'), linha('Contato', 'Gustavo'), linha('Propriedade', 'Sítio Santa Izabel — Ibitinga/SP'),
+    linha('Cultura', 'Lima Ácida Tahiti'), linha('Área', pares.length ? recTalhoesTxt(pares) : '-'), linha('Volume de calda', vols.length ? vols.map(v => `Tanque de ${fmt(v, 0)} L`).join(' / ') : '-'));
+};
+// uma receita: título com os talhões, detalhes, tabela de produtos (com o estoque embaixo do nome)
+function secaoReceita(r, aplicar) {
+  const c = receituarioDados(r), pares = r.pendentes || [];
+  const det = [r.id, r.tipo ? r.tipo.charAt(0) + r.tipo.slice(1).toLowerCase() : '', `aplicar até ${fmtData(r.prazo)}${atrasada(r) ? ' (atrasada)' : ''}`,
+    c.adub ? '' : (!recNA(r.vazao) ? `vazão ${r.vazao} L/ha` : ''), c.adub ? '' : (!recNA(r.ph) ? `pH ${r.ph}` : ''),
+    c.adub ? '' : `carência ${r.carencia || '-'} · reentrada ${r.reentrada || '24 Horas'}`, r.metodo, r.justificativa].filter(Boolean).join(' · ');
+  const nomeCel = l => { const e = estoqueVsUso(l.id, l.base); return [el('b', {}, l.nome), el('small', { class: e.falta ? 'falta' : 'tem' }, (e.falta ? '⚠ ' : '') + e.txt)]; };
+  const tab = c.adub
+    ? tabelaRec(['Produto', 'Classificação', 'Dose', 'Por talhão', 'Total'], c.linhas.map(l => [nomeCel(l), l.classif || '-', l.a, l.b, l.total]))
+    : tabelaRec(['Produto', 'Classificação', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L', `Total${c.tanques ? ` (≈ ${fmt(c.tanques, 1)} tanques)` : ''}`], c.linhas.map(l => [nomeCel(l), l.classif || '-', l.a, l.b, l.total]));
+  const avaliacoes = (r.talhoes || []).filter(t => pares.some(p => p.talhao === t.talhao) && t.avaliacao).map(t => el('div', {}, el('b', {}, t.talhao + ': '), t.avaliacao + (t.fase ? ` (${t.fase})` : '')));
+  return el('section', { class: 'rec-secao prio-borda-' + Math.max(0, ORDEM_PRIO.indexOf(r.prioridade)) },
+    el('div', { class: 'rec-titulo' }, el('h4', {}, `${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — ${recAreasTxt(pares)}`), el('span', { class: 'prio prio-' + Math.max(0, ORDEM_PRIO.indexOf(r.prioridade)) }, rotuloPrio(r.prioridade))),
+    el('p', { class: 'sub rec-det' }, det),
+    r.editada ? el('div', { class: 'dica aviso' }, `⚠ Editada em ${r.editada.em} por ${r.editada.por}:\n${r.editada.mudancas.map(x => '• ' + x).join('\n')}`) : null,
+    tab,
+    avaliacoes.length ? el('details', {}, el('summary', {}, 'Avaliação técnica'), avaliacoes) : null,
+    aplicar ? el('button', { type: 'button', class: 'btn', onclick: () => abrirReceita(r) }, `Aplicar esta receita (${recTalhoesTxt(pares)})`) : null);
+}
+// soma de cada produto em todas as receitas, com o estoque e o que falta comprar
+function somaProdutos(lista) {
+  const m = {}, ordem = [];
+  lista.forEach(r => receituarioDados(r).linhas.forEach(l => {
+    const k = l.id || normTxt(l.nome);
+    if (!m[k]) { m[k] = { id: l.id, nome: l.nome, v: 0, g: l.base ? l.base.g : null, n: 0, sem: false }; ordem.push(k); }
+    m[k].n++;
+    if (l.base && (!m[k].g || m[k].g === l.base.g)) { m[k].v += l.base.v; m[k].g = l.base.g; } else m[k].sem = true;
+  }));
+  const linhas = ordem.map(k => m[k]).sort((a, b) => a.nome.localeCompare(b.nome)).map(x => {
+    const base = x.g ? { v: x.v, g: x.g } : null, e = estoqueVsUso(x.id, base);
+    const falta = base ? (e.falta ? (e.faltaTxt || recTxtBase(x.v, x.g)) : (e.faltaTxt || '-')) : '-';
+    return [el('b', {}, x.nome), String(x.n), base ? recTxtBase(x.v, x.g) + (x.sem ? ' +' : '') : '-', e.estoque, e.falta && base ? el('b', { class: 'txt-erro' }, falta) : falta];
+  });
+  return tabelaRec(['Produto', 'Receitas', 'Total a usar', 'Em estoque', 'Falta comprar'], linhas);
+}
+async function baixarReceituarioPdf(id, btn) {
   if (!navigator.onLine) return toast('Sem internet agora. O PDF é gerado pela planilha.', 'erro');
   const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Gerando o PDF…';
   try {
-    const x = await api({ acao: 'receituario_pdf', id: r.id });
+    const x = await api({ acao: 'receituario_pdf', id: id || '' });
     if (!x.sucesso) throw new Error(x.erro || 'Não foi possível gerar o PDF');
     const bin = atob(x.pdf), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    const a = el('a', { href: url, download: x.nome || `Receituario ${r.id}.pdf` }); document.body.append(a); a.click(); a.remove();
+    const a = el('a', { href: url, download: x.nome || 'Receituario.pdf' }); document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     toast('PDF pronto ✔ Também foi salvo na pasta de receituários');
   } catch (e) { toast(/fetch|Failed|abort/i.test(e.message) ? 'Sem internet agora.' : e.message, 'erro'); }
   btn.disabled = false; btn.textContent = txt;
 }
+// uma receita sozinha (no topo da tela de aplicação e em "Receitas em aberto")
 function receituarioCard(r) {
-  const c = receituarioDados(r), pend = r.pendentes || [];
-  const porT = {}; pend.forEach(p => (porT[p.talhao] = porT[p.talhao] || []).push(p.area));
-  const areaTxt = Object.keys(porT).sort().map(t => `${t.replace('TALHÃO', 'Talhão')} (${porT[t].sort().join(', ')})`).join(' · ');
-  const linha = (rot, v) => v ? el('tr', {}, el('td', { class: 'r' }, rot), el('td', {}, v)) : null;
-  const naoNA = v => v && !/^n\s*\/?\s*a$/i.test(String(v).trim());
-  const cab = el('table', { class: 'rec-cab' },
-    linha('Produtora', 'Flávia Freitas Pinto Ferreira'), linha('Propriedade', 'Sítio Santa Izabel — Ibitinga/SP'), linha('Cultura', 'Lima Ácida Tahiti'),
-    linha('Área', areaTxt + (c.ha ? ` · ≈ ${fmt(c.ha)} ha` : '')),
-    linha('Aplicação', `${r.aplicacao}${r.tipo ? ' · ' + r.tipo : ''}${r.metodo ? ' · ' + r.metodo : ''}`),
-    c.adub ? null : linha('Volume de calda', `${naoNA(r.volume) ? 'Tanque de ' + r.volume : '-'}${naoNA(r.vazao) ? ' · vazão ' + r.vazao + ' L/ha' : ''}${naoNA(r.ph) ? ' · pH ' + r.ph : ''}`),
-    linha('Prioridade', `${rotuloPrio(r.prioridade)} · aplicar até ${fmtData(r.prazo)}${atrasada(r) ? ' (atrasada)' : ''}`),
-    c.adub ? null : linha('Carência / reentrada', `${r.carencia || '-'} · ${r.reentrada || '24 Horas'}`),
-    linha('Justificativa', r.justificativa), linha('Agrônomo', r.agronomo));
-  const th = c.adub ? ['Produto', 'Dose', 'Por talhão', 'Total'] : ['Produto', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L', 'Total estimado'];
-  const tab = el('table', { class: 'rec-prod' }, el('tr', {}, th.map(h => el('th', {}, h))),
-    c.linhas.map(l => el('tr', {},
-      el('td', {}, el('b', {}, l.nome), l.classif ? el('small', {}, l.classif) : null, el('small', { class: l.falta ? 'falta' : 'tem' }, l.est)),
-      el('td', {}, l.a), el('td', { style: 'white-space:pre-line' }, l.b), el('td', {}, l.total))));
-  const nota = c.adub ? 'Total = pés de cada talhão × dose por planta.' : c.tanques ? `Total estimado para ≈ ${fmt(c.tanques, 1)} tanque(s): vazão × hectares ÷ volume do tanque (cada área conta como metade do talhão). Confira antes de comprar.` : 'Sem vazão ou volume: o total não pôde ser estimado.';
-  const avaliacoes = (r.talhoes || []).filter(t => porT[t.talhao] && t.avaliacao).map(t => el('div', {}, el('b', {}, t.talhao + ': '), t.avaliacao + (t.fase ? ` (${t.fase})` : '')));
-  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF para imprimir');
-  pdf.onclick = () => baixarReceituarioPdf(r, pdf);
-  return el('div', { class: 'receituario' },
-    el('h3', {}, 'Receituário de Aplicação'), el('div', { class: 'sub' }, `${r.id} · visita em ${fmtData(r.dataHora)}`),
-    r.editada ? el('div', { class: 'dica aviso' }, `⚠ Receita editada em ${r.editada.em} por ${r.editada.por}:\n${r.editada.mudancas.map(x => '• ' + x).join('\n')}`) : null,
-    cab, el('h4', {}, `${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — produtos`), tab, el('p', { class: 'sub' }, nota),
-    avaliacoes.length ? el('details', {}, el('summary', {}, 'Avaliação técnica de cada talhão'), avaliacoes) : null, pdf);
+  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF desta receita');
+  pdf.onclick = () => baixarReceituarioPdf(r.id, pdf);
+  return el('div', { class: 'receituario' }, el('h3', {}, 'Receituário de Aplicação'), cabecalhoRec([r]), secaoReceita(r, false), pdf);
 }
 
 // monta o formulário do aplicador para uma receita
