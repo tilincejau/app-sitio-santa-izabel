@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v42';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v43';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -2017,7 +2017,7 @@ function estoqueVsUso(id, base) {
   if (base && tem.g === base.g && base.v > tem.v) return { txt: `estoque ${est} · falta ${recTxtBase(base.v - tem.v, base.g)}`, falta: true, estoque: est, faltaTxt: recTxtBase(base.v - tem.v, base.g) };
   return { txt: `estoque ${est}`, falta: false, estoque: est, faltaTxt: base && tem.g === base.g ? 'não falta' : '-' };
 }
-const tabelaRec = (cab, linhas) => el('table', { class: 'rec-prod' }, el('tr', {}, cab.map(h => el('th', {}, h))), linhas.map(l => el('tr', {}, l.map((c, i) => el('td', i < 2 ? {} : { style: 'white-space:pre' }, c)))));
+const tabelaRec = (cab, linhas) => el('table', { class: 'rec-prod' }, el('tr', {}, cab.map(h => el('th', {}, h))), linhas.map(l => el('tr', {}, l.map((c, i) => el('td', i < 2 ? {} : { style: i < 4 ? 'white-space:pre' : 'white-space:pre-line' }, c)))));
 const cabecalhoRec = (lista) => {
   const pares = lista.flatMap(r => r.pendentes || []), porVol = new Map();   // qual talhão usa qual tanque
   lista.filter(r => r.aplicacao !== 'ADUBAÇÃO' && recNumJS(r.volume) > 0).forEach(r => { const v = recNumJS(r.volume); porVol.set(v, (porVol.get(v) || []).concat(r.pendentes || [])); });
@@ -2050,13 +2050,16 @@ function somaProdutos(lista) {
   const m = {}, ordem = [];
   lista.forEach(r => receituarioDados(r).linhas.forEach(l => {
     const k = l.id || normTxt(l.nome);
-    if (!m[k]) { m[k] = { nome: l.nome, classif: l.classif, v: 0, v100: 0, tem100: false, g: l.base ? l.base.g : null, outra: false }; ordem.push(k); }
+    if (!m[k]) { m[k] = { id: l.id, nome: l.nome, classif: l.classif, v: 0, v100: 0, tem100: false, g: l.base ? l.base.g : null, outra: false }; ordem.push(k); }
     if (l.base && (!m[k].g || m[k].g === l.base.g)) { m[k].v += l.base.v; m[k].g = l.base.g; } else m[k].outra = true;
     if (l.base100 && m[k].g === l.base100.g) { m[k].v100 += l.base100.v; m[k].tem100 = true; }
   }));
-  const linhas = ordem.map(k => m[k]).sort((a, b) => a.nome.localeCompare(b.nome)).map(x =>
-    [el('b', {}, x.nome), x.classif || '-', x.g ? recTxtBase(x.v, x.g) + (x.outra ? ' +' : '') : '-', x.tem100 ? recTxtBase(x.v100, x.g) : '-']);
-  return tabelaRec(['Produto', 'Classificação', 'Por tanque', 'Por 100 L'], linhas);
+  const linhas = ordem.map(k => m[k]).sort((a, b) => a.nome.localeCompare(b.nome)).map(x => {
+    const base = x.g ? { v: x.v, g: x.g } : null, e = estoqueVsUso(x.id, base);
+    const falta = !base ? '-' : e.falta ? (e.faltaTxt || recTxtBase(x.v, x.g)) : (e.faltaTxt || '-');
+    return [el('b', {}, x.nome), x.classif || '-', base ? recTxtBase(x.v, x.g) + (x.outra ? ' +' : '') : '-', x.tem100 ? recTxtBase(x.v100, x.g) : '-', e.estoque, e.falta && base ? el('b', { class: 'txt-erro' }, falta) : falta];
+  });
+  return tabelaRec(['Produto', 'Classificação', 'Por tanque', 'Por 100 L', 'Em estoque', 'Falta comprar'], linhas);
 }
 async function baixarReceituarioPdf(id, btn) {
   if (!navigator.onLine) return toast('Sem internet agora. O PDF é gerado pela planilha.', 'erro');
