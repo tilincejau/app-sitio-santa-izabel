@@ -241,3 +241,6 @@ select + input[type=text] { margin-top: 8px; border-style: dashed; }
 .rec-prod small { display: block; margin-top: 2px; font-size: 11.5px; }
 .rec-prod small.falta, .txt-erro { color: var(--erro); font-weight: 700; } .rec-prod small.tem { color: var(--verde-2); }
 @media (max-width: 420px) { .rec-prod { font-size: 12px; } .rec-prod th { font-size: 11px; } }
+
+.rec-tanque { display: block; margin-top: 2px; font-size: 13.5px; font-weight: 700; color: var(--ouro); }
+.rec-cab td { white-space: pre-line; }
