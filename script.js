@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v43';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v44';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -2068,12 +2068,29 @@ async function baixarReceituarioPdf(id, btn) {
     const x = await api({ acao: 'receituario_pdf', id: id || '' });
     if (!x.sucesso) throw new Error(x.erro || 'Não foi possível gerar o PDF');
     const bin = atob(x.pdf), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    const a = el('a', { href: url, download: x.nome || 'Receituario.pdf' }); document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toast('PDF pronto ✔ Também foi salvo na pasta de receituários');
+    opcoesPdf(new File([bytes], x.nome || 'Receituario.pdf', { type: 'application/pdf' }));
   } catch (e) { toast(/fetch|Failed|abort/i.test(e.message) ? 'Sem internet agora.' : e.message, 'erro'); }
   btn.disabled = false; btn.textContent = txt;
+}
+// PDF pronto: compartilhar (WhatsApp, e-mail…) ou baixar. Um toque novo é preciso para o celular deixar abrir o compartilhamento.
+function opcoesPdf(arquivo) {
+  const fundo = el('div', { class: 'modal-rec' }), fechar = () => fundo.remove();
+  const podeCompartilhar = !!(navigator.canShare && navigator.canShare({ files: [arquivo] }));
+  const compartilhar = el('button', { type: 'button', class: 'btn zap' }, 'Compartilhar (WhatsApp)');
+  compartilhar.onclick = async () => {
+    try { await navigator.share({ files: [arquivo], title: arquivo.name, text: 'Receituário de Aplicação — Sítio Santa Izabel' }); fechar(); }
+    catch (e) { if (e && e.name !== 'AbortError') toast('Não consegui abrir o compartilhamento. Use "Baixar o PDF" e envie pelo WhatsApp.', 'erro'); }
+  };
+  const baixar = el('button', { type: 'button', class: 'btn sec' }, 'Baixar o PDF (para imprimir)');
+  baixar.onclick = () => {
+    const url = URL.createObjectURL(arquivo), a = el('a', { href: url, download: arquivo.name });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('PDF baixado ✔ Também está salvo na pasta de receituários'); fechar();
+  };
+  fundo.append(el('div', { class: 'cx' }, el('h2', {}, 'PDF pronto'), el('p', { class: 'cx-sub' }, arquivo.name),
+    podeCompartilhar ? compartilhar : el('p', { class: 'cx-sub' }, 'Este aparelho não compartilha arquivos direto: baixe o PDF e envie pelo WhatsApp.'),
+    baixar, el('button', { type: 'button', class: 'link', style: 'display:block;margin:12px auto 0', onclick: fechar }, 'Fechar')));
+  document.body.append(fundo);
 }
 // uma receita sozinha (no topo da tela de aplicação e em "Receitas em aberto")
 function receituarioCard(r) {
