@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v40';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v42';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -1912,7 +1912,7 @@ function abrirAplicar() {
     cabecalhoRec(lista), ...lista.map(r => secaoReceita(r, true)),
     lista.length > 1 ? el('h4', { class: 'rec-soma' }, 'Total de produtos — soma de todas as receitas') : null,
     lista.length > 1 ? somaProdutos(lista) : null,
-    el('p', { class: 'sub' }, 'Total da pulverização = dose por tanque × nº de tanques (vazão × hectares ÷ volume do tanque; cada área conta como metade do talhão). Adubação = pés × dose por planta. É estimativa: confira antes de comprar.'),
+    el('p', { class: 'sub' }, 'Total: soma de 1 tanque de cada receita (adubação: pés do talhão × dose por planta).'),
     pdf));
 }
 function abrirReceita(r) {
@@ -1990,7 +1990,7 @@ function receituarioDados(r) {
   const adub = r.aplicacao === 'ADUBAÇÃO', vol = recNumJS(r.volume), vazao = recNumJS(r.vazao);
   const pares = r.pendentes || [];
   const ha = pares.reduce((t, p) => t + (infoTalhao(p.talhao).ha || 0) / 2, 0);   // cada área (A ou B) conta como metade do talhão
-  const tanques = !adub && vol > 0 && vazao > 0 && ha > 0 ? vazao * ha / vol : null;
+  const tanques = null;   // a soma conta 1 tanque de cada receita
   const linhas = (r.produtos || []).map(p => {
     const cad = (S.dados.produtos || []).find(x => x.id === p.id) || {}, tipo = cad.tipo && cad.tipo !== 'Outros' ? cad.tipo : '', pa = p.principio || cad.principio || '';
     const l = { id: p.id, nome: cad.nome || p.nome, classif: tipo && pa ? `${tipo} (${pa})` : (tipo || pa || '') };
@@ -2001,7 +2001,8 @@ function receituarioDados(r) {
       l.base = paraBaseJS(tot, p.unidade);
     } else {
       l.a = recQtdJS(p.dose, p.unidade); l.b = vol > 0 ? recQtdJS(p.dose * 100 / vol, p.unidade) : '-';
-      l.base = tanques ? paraBaseJS(p.dose * tanques, p.unidade) : null;
+      l.base = paraBaseJS(p.dose, p.unidade);   // 1 tanque
+      if (vol > 0) l.base100 = paraBaseJS(p.dose * 100 / vol, p.unidade);
     }
     l.total = l.base ? recTxtBase(l.base.v, l.base.g) : '-';
     return l;
@@ -2018,10 +2019,12 @@ function estoqueVsUso(id, base) {
 }
 const tabelaRec = (cab, linhas) => el('table', { class: 'rec-prod' }, el('tr', {}, cab.map(h => el('th', {}, h))), linhas.map(l => el('tr', {}, l.map((c, i) => el('td', i < 2 ? {} : { style: 'white-space:pre' }, c)))));
 const cabecalhoRec = (lista) => {
-  const pares = lista.flatMap(r => r.pendentes || []), vols = [...new Set(lista.filter(r => r.aplicacao !== 'ADUBAÇÃO').map(r => recNumJS(r.volume)).filter(v => v > 0))];
+  const pares = lista.flatMap(r => r.pendentes || []), porVol = new Map();   // qual talhão usa qual tanque
+  lista.filter(r => r.aplicacao !== 'ADUBAÇÃO' && recNumJS(r.volume) > 0).forEach(r => { const v = recNumJS(r.volume); porVol.set(v, (porVol.get(v) || []).concat(r.pendentes || [])); });
+  const vols = [...porVol.entries()].map(([v, ps]) => `${recTalhoesTxt(ps)}: tanque de ${fmt(v, 0)} L`);
   const linha = (rot, v) => el('tr', {}, el('td', { class: 'r' }, rot), el('td', {}, v));
   return el('table', { class: 'rec-cab' }, linha('Produtora', 'Flávia Freitas Pinto Ferreira'), linha('Contato', 'Gustavo'), linha('Propriedade', 'Sítio Santa Izabel — Ibitinga/SP'),
-    linha('Cultura', 'Lima Ácida Tahiti'), linha('Área', pares.length ? recTalhoesTxt(pares) : '-'), linha('Volume de calda', vols.length ? vols.map(v => `Tanque de ${fmt(v, 0)} L`).join(' / ') : '-'));
+    linha('Cultura', 'Lima Ácida Tahiti'), linha('Área', pares.length ? recTalhoesTxt(pares) : '-'), linha('Volume de calda', vols.length ? vols.join('\n') : '-'));
 };
 // uma receita: título com os talhões, detalhes, tabela de produtos (com o estoque embaixo do nome)
 function secaoReceita(r, aplicar) {
@@ -2032,31 +2035,28 @@ function secaoReceita(r, aplicar) {
   const nomeCel = l => { const e = estoqueVsUso(l.id, l.base); return [el('b', {}, l.nome), el('small', { class: e.falta ? 'falta' : 'tem' }, (e.falta ? '⚠ ' : '') + e.txt)]; };
   const tab = c.adub
     ? tabelaRec(['Produto', 'Classificação', 'Dose', 'Por talhão', 'Total'], c.linhas.map(l => [nomeCel(l), l.classif || '-', l.a, l.b, l.total]))
-    : tabelaRec(['Produto', 'Classificação', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L', `Total${c.tanques ? ` (≈ ${fmt(c.tanques, 1)} tanques)` : ''}`], c.linhas.map(l => [nomeCel(l), l.classif || '-', l.a, l.b, l.total]));
+    : tabelaRec(['Produto', 'Classificação', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L'], c.linhas.map(l => [nomeCel(l), l.classif || '-', l.a, l.b]));
   const avaliacoes = (r.talhoes || []).filter(t => pares.some(p => p.talhao === t.talhao) && t.avaliacao).map(t => el('div', {}, el('b', {}, t.talhao + ': '), t.avaliacao + (t.fase ? ` (${t.fase})` : '')));
   return el('section', { class: 'rec-secao prio-borda-' + Math.max(0, ORDEM_PRIO.indexOf(r.prioridade)) },
-    el('div', { class: 'rec-titulo' }, el('h4', {}, `${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — ${recAreasTxt(pares)}`), el('span', { class: 'prio prio-' + Math.max(0, ORDEM_PRIO.indexOf(r.prioridade)) }, rotuloPrio(r.prioridade))),
+    el('div', { class: 'rec-titulo' }, el('h4', {}, `${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — ${recAreasTxt(pares)}`, !c.adub && c.vol ? el('span', { class: 'rec-tanque' }, `Tanque de ${fmt(c.vol, 0)} L`) : null), el('span', { class: 'prio prio-' + Math.max(0, ORDEM_PRIO.indexOf(r.prioridade)) }, rotuloPrio(r.prioridade))),
     el('p', { class: 'sub rec-det' }, det),
     r.editada ? el('div', { class: 'dica aviso' }, `⚠ Editada em ${r.editada.em} por ${r.editada.por}:\n${r.editada.mudancas.map(x => '• ' + x).join('\n')}`) : null,
     tab,
     avaliacoes.length ? el('details', {}, el('summary', {}, 'Avaliação técnica'), avaliacoes) : null,
     aplicar ? el('button', { type: 'button', class: 'btn', onclick: () => abrirReceita(r) }, `Aplicar esta receita (${recTalhoesTxt(pares)})`) : null);
 }
-// soma de cada produto em todas as receitas, com o estoque e o que falta comprar
+// soma de cada produto em todas as receitas (1 tanque de cada; adubação: o total da receita)
 function somaProdutos(lista) {
   const m = {}, ordem = [];
   lista.forEach(r => receituarioDados(r).linhas.forEach(l => {
     const k = l.id || normTxt(l.nome);
-    if (!m[k]) { m[k] = { id: l.id, nome: l.nome, v: 0, g: l.base ? l.base.g : null, n: 0, sem: false }; ordem.push(k); }
-    m[k].n++;
-    if (l.base && (!m[k].g || m[k].g === l.base.g)) { m[k].v += l.base.v; m[k].g = l.base.g; } else m[k].sem = true;
+    if (!m[k]) { m[k] = { nome: l.nome, classif: l.classif, v: 0, v100: 0, tem100: false, g: l.base ? l.base.g : null, outra: false }; ordem.push(k); }
+    if (l.base && (!m[k].g || m[k].g === l.base.g)) { m[k].v += l.base.v; m[k].g = l.base.g; } else m[k].outra = true;
+    if (l.base100 && m[k].g === l.base100.g) { m[k].v100 += l.base100.v; m[k].tem100 = true; }
   }));
-  const linhas = ordem.map(k => m[k]).sort((a, b) => a.nome.localeCompare(b.nome)).map(x => {
-    const base = x.g ? { v: x.v, g: x.g } : null, e = estoqueVsUso(x.id, base);
-    const falta = base ? (e.falta ? (e.faltaTxt || recTxtBase(x.v, x.g)) : (e.faltaTxt || '-')) : '-';
-    return [el('b', {}, x.nome), String(x.n), base ? recTxtBase(x.v, x.g) + (x.sem ? ' +' : '') : '-', e.estoque, e.falta && base ? el('b', { class: 'txt-erro' }, falta) : falta];
-  });
-  return tabelaRec(['Produto', 'Receitas', 'Total a usar', 'Em estoque', 'Falta comprar'], linhas);
+  const linhas = ordem.map(k => m[k]).sort((a, b) => a.nome.localeCompare(b.nome)).map(x =>
+    [el('b', {}, x.nome), x.classif || '-', x.g ? recTxtBase(x.v, x.g) + (x.outra ? ' +' : '') : '-', x.tem100 ? recTxtBase(x.v100, x.g) : '-']);
+  return tabelaRec(['Produto', 'Classificação', 'Por tanque', 'Por 100 L'], linhas);
 }
 async function baixarReceituarioPdf(id, btn) {
   if (!navigator.onLine) return toast('Sem internet agora. O PDF é gerado pela planilha.', 'erro');
