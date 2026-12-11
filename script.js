@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v45';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v47';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -1915,7 +1915,7 @@ function abrirAplicar() {
     lista.length > 1 ? el('h4', { class: 'rec-soma' }, 'Total de produtos — soma de todas as receitas') : null,
     lista.length > 1 ? somaProdutos(lista) : null,
     el('p', { class: 'sub' }, 'Total: soma de 1 tanque de cada receita (adubação: pés do talhão × dose por planta).'),
-    botaoWhats(lista, 'Receituario ' + hoje(), '📲 Enviar imagem no WhatsApp (todas)'), pdf));
+    botaoWhats(lista, 'Receituario ' + hoje(), '📲 Enviar no WhatsApp (uma imagem por talhão)', true), pdf));
 }
 function abrirReceita(r) {
   if (r.aplicacao !== 'MANEJO OPERACIONAL' && lavagensDoUsuario().length) return mostrarBloqueioLavagem(lavagensDoUsuario()[0]);   // lavar a roupa antes de nova aplicação
@@ -2110,7 +2110,8 @@ function quebraTexto(g, txt, maxW) {
   return out;
 }
 // desenha (ou só mede, se desenhar = false) e devolve a altura usada
-function pintarReceituario(g, lista, desenhar) {
+function pintarReceituario(g, lista, desenhar, opc) {
+  opc = opc || {};
   const W = 1080, M = 36, IN = W - 2 * M, fonte = (px, b) => { g.font = `${b ? '700 ' : ''}${px}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`; };
   let y = 30;
   const texto = (t, x, yy, cor, alinhar) => { if (!desenhar) return; g.fillStyle = cor; g.textAlign = alinhar || 'left'; g.fillText(t, x, yy); };
@@ -2118,7 +2119,7 @@ function pintarReceituario(g, lista, desenhar) {
   // logo e título
   if (LOGO_IMG.complete && LOGO_IMG.naturalWidth) { const lw = 360, lh = lw * LOGO_IMG.naturalHeight / LOGO_IMG.naturalWidth; if (desenhar) g.drawImage(LOGO_IMG, (W - lw) / 2, y, lw, lh); y += lh + 6; }
   fonte(42, true); texto('Receituário de Aplicação', W / 2, y + 40, COR_REC.verde, 'center'); y += 54;
-  fonte(22); texto(`${fmtData(hoje())} · ${lista.length === 1 ? (lista[0].id || 'receita') : lista.length + ' receitas em aberto'}`, W / 2, y + 22, COR_REC.cinza, 'center'); y += 40;
+  fonte(22); texto(`${fmtData(hoje())} · ${opc.sub || (lista.length === 1 ? (lista[0].id || 'receita') : lista.length + ' receitas em aberto')}`, W / 2, y + 22, COR_REC.cinza, 'center'); y += 40;
   // tabela genérica: colunas em frações da largura; células podem ser texto ou { t, cor, b }
   const tabela = (cab, linhas, fracs, corCab) => {
     const ws = fracs.map(f => f * IN), pad = 10;
@@ -2153,7 +2154,7 @@ function pintarReceituario(g, lista, desenhar) {
   cab.forEach(([r, v], i) => { fonte(25, true); texto(r + ':', M + 18, yc + 28, COR_REC.tinta); fonte(25); quebraTexto(g, v, IN - 290).forEach((l, k) => texto(l, M + 280, yc + 28 + k * 34, COR_REC.tinta)); yc += alts[i]; });
   y = yc + 12;
   // cada receita
-  lista.forEach(r => {
+  (opc.soSoma ? [] : lista).forEach(r => {
     const c = receituarioDados(r), pr = r.pendentes || [];
     const det = [r.id, r.tipo ? r.tipo.charAt(0) + r.tipo.slice(1).toLowerCase() : '', `prioridade ${String(r.prioridade || '').toLowerCase()}`, `aplicar até ${fmtData(r.prazo)}`,
       c.adub ? '' : (!recNA(r.vazao) ? `vazão ${r.vazao} L/ha` : ''), c.adub ? '' : (!recNA(r.ph) ? `pH ${r.ph}` : ''),
@@ -2164,7 +2165,7 @@ function pintarReceituario(g, lista, desenhar) {
     else tabela(['Produto', 'Classificação', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L'], c.linhas.map(l => [l.nome, l.classif || '-', l.a, l.b]), [.27, .39, .19, .15], COR_REC.folha);
   });
   // soma
-  if (lista.length > 1) {
+  if (opc.soSoma || (lista.length > 1 && !opc.semSoma)) {
     const m = {}, ordem = [];
     lista.forEach(r => receituarioDados(r).linhas.forEach(l => {
       const k = l.id || normTxt(l.nome);
@@ -2172,7 +2173,7 @@ function pintarReceituario(g, lista, desenhar) {
       if (l.base && (!m[k].g || m[k].g === l.base.g)) { m[k].v += l.base.v; m[k].g = l.base.g; }
       if (l.base100 && m[k].g === l.base100.g) { m[k].v100 += l.base100.v; m[k].tem100 = true; }
     }));
-    y += 26;
+    y += opc.soSoma ? 6 : 26;
     faixa('Total de produtos — soma de todas as receitas', 'Soma de 1 tanque de cada receita (adubação: o total da receita)', COR_REC.ouro, '');
     tabela(['Produto', 'Classificação', 'Por tanque', 'Por 100 L', 'Em estoque', 'Falta comprar'], ordem.map(k => m[k]).sort((a, b2) => a.nome.localeCompare(b2.nome)).map(x => {
       const base = x.g ? { v: x.v, g: x.g } : null, e = estoqueVsUso(x.id, base), falta = !base ? '-' : e.falta ? (e.faltaTxt || recTxtBase(x.v, x.g)) : (e.faltaTxt || '-');
@@ -2182,30 +2183,45 @@ function pintarReceituario(g, lista, desenhar) {
   y += 16; fonte(19); quebraTexto(g, 'Sítio Santa Izabel · Receituário de Aplicação', IN).forEach(l => { texto(l, W / 2, y + 22, COR_REC.cinza, 'center'); y += 26; });
   return y + 24;
 }
-function imagemReceituario(lista) {
+function imagemReceituario(lista, opc) {
   const medir = document.createElement('canvas').getContext('2d');
-  const h = Math.ceil(pintarReceituario(medir, lista, false));
+  const h = Math.ceil(pintarReceituario(medir, lista, false, opc));
   const cv = document.createElement('canvas'); cv.width = 1080; cv.height = h;
   const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height);
-  pintarReceituario(g, lista, true);
+  pintarReceituario(g, lista, true, opc);
   return cv;
 }
-// gera a imagem e abre o compartilhar do celular (WhatsApp). Tudo no mesmo toque: o celular só deixa compartilhar logo depois do toque.
-function enviarImagemReceituario(lista, nome) {
+const arquivoDoCanvas = (cv, nome) => {
+  const bin = atob(cv.toDataURL('image/png').split(',')[1]), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new File([bytes], nome + '.png', { type: 'image/png' });
+};
+// Uma imagem por talhão (com todas as receitas daquele talhão) + uma com o total de produtos.
+// Imagens curtas: o WhatsApp não comprime tanto e as letras ficam nítidas.
+function imagensPorTalhao(lista) {
+  const talhoes = [...new Set(lista.flatMap(r => (r.pendentes || []).map(p => p.talhao)))].sort();
+  const arqs = talhoes.map(t => {
+    const doTalhao = lista.filter(r => (r.pendentes || []).some(p => p.talhao === t)).map(r => ({ ...r, pendentes: r.pendentes.filter(p => p.talhao === t) }));
+    const n = doTalhao.length;
+    return arquivoDoCanvas(imagemReceituario(doTalhao, { semSoma: true, sub: `${t.replace('TALHÃO', 'Talhão')} · ${n} ${n === 1 ? 'receita' : 'receitas'}` }), `Receituario ${t.replace('TALHÃO ', 'Talhao ')}`);
+  });
+  if (lista.length > 1) arqs.push(arquivoDoCanvas(imagemReceituario(lista, { soSoma: true, sub: 'total de produtos' }), 'Receituario total de produtos'));
+  return arqs;
+}
+// gera as imagens e abre o compartilhar do celular (WhatsApp). Tudo no mesmo toque: o celular só deixa compartilhar logo depois do toque.
+function enviarImagemReceituario(lista, nome, porTalhao) {
   try {
-    const url = imagemReceituario(lista).toDataURL('image/png'), bin = atob(url.split(',')[1]), bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const arq = new File([bytes], (nome || 'Receituario') + '.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [arq] })) {
-      navigator.share({ files: [arq], title: 'Receituário de Aplicação', text: 'Receituário de Aplicação — Sítio Santa Izabel' })
-        .catch(e => { if (e && e.name !== 'AbortError') toast('Não consegui abrir o compartilhamento. A imagem foi baixada: envie pelo WhatsApp.', 'erro'); });
+    const arqs = porTalhao ? imagensPorTalhao(lista) : [arquivoDoCanvas(imagemReceituario(lista), nome || 'Receituario')];
+    if (navigator.canShare && navigator.canShare({ files: arqs })) {
+      navigator.share({ files: arqs, title: 'Receituário de Aplicação', text: 'Receituário de Aplicação — Sítio Santa Izabel' })
+        .catch(e => { if (e && e.name !== 'AbortError') toast('Não consegui abrir o compartilhamento.', 'erro'); });
     } else {
-      const a = el('a', { href: url, download: arq.name }); document.body.append(a); a.click(); a.remove();
-      toast('Imagem baixada ✔ Envie pelo WhatsApp pela galeria');
+      arqs.forEach(arq => { const url = URL.createObjectURL(arq), a = el('a', { href: url, download: arq.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); });
+      toast(arqs.length > 1 ? `${arqs.length} imagens baixadas ✔ Envie pelo WhatsApp pela galeria` : 'Imagem baixada ✔ Envie pelo WhatsApp pela galeria');
     }
   } catch (e) { toast('Não consegui gerar a imagem: ' + e.message, 'erro'); }
 }
-const botaoWhats = (lista, nome, rotulo) => el('button', { type: 'button', class: 'btn zap', onclick: () => enviarImagemReceituario(lista, nome) }, rotulo || '📲 Enviar imagem no WhatsApp');
+const botaoWhats = (lista, nome, rotulo, porTalhao) => el('button', { type: 'button', class: 'btn zap', onclick: () => enviarImagemReceituario(lista, nome, porTalhao) }, rotulo || '📲 Enviar imagem no WhatsApp');
 
 // receita que acabou de ser digitada na Visita técnica (antes de ir para a planilha)
 function receitaDoFormulario(V, id) {
