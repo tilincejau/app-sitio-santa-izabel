@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v44';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v45';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -318,6 +318,7 @@ const MODULOS = [
   { id: 'mapa_bf', nome: 'Mapa das armadilhas', icone: 'ph-map', custom: () => abrirMapaBF() },
 
   { id: 'receita', nome: 'Visita técnica', icone: 'ph-clipboard',
+    aposSalvar: V => avisoWhatsReceita(V, V.idReceita || ''),   // na edição, extraDados traz o idReceita
     campos: [
       { t: 'secao', l: 'Visita técnica' },
       { t: 'info', show: () => 'Agrônomo: Vinicius Soleira de Oliveira\nCultura: Lima Ácida · Variedade: Tahiti' },
@@ -1050,6 +1051,7 @@ function montarForm(m, container, onSalvo) {
     if (m.aoSalvar) { try { m.aoSalvar(ctx.V, id); } catch (e) {} }
     toast(m.msgSalvo || 'Guardado no celular ✔ Envia sozinho quando tiver internet');
     onSalvo(); sincronizar();
+    if (m.aposSalvar) { try { m.aposSalvar(payload.dados); } catch (e) {} }
   };
   container.append(btn);
   ctx.refresh();
@@ -1905,7 +1907,7 @@ function abrirAplicar() {
   if (!lista.length) { root.append(el('p', { class: 'sub' }, 'Nenhuma receita para aplicar agora. Quando o agrônomo lançar uma, ela aparece aqui e o aviso surge no menu.')); return; }
   if (lavagensDoUsuario().length) root.append(el('div', { class: 'cartao erro' }, el('strong', {}, 'Lavagem da roupa pendente'), el('p', {}, rotuloLavagem(lavagensDoUsuario()[0])),
     el('button', { type: 'button', class: 'btn', onclick: () => abrirModulo(moduloHidrorep()) }, 'Lançar a lavagem agora')));
-  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF para imprimir (todas as receitas)');
+  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF para imprimir');
   pdf.onclick = () => baixarReceituarioPdf('', pdf);
   root.append(el('div', { class: 'receituario' },
     el('h3', {}, 'Receituário de Aplicação'), el('div', { class: 'sub' }, `${lista.length} ${lista.length === 1 ? 'receita em aberto' : 'receitas em aberto'} · as mais urgentes primeiro`),
@@ -1913,7 +1915,7 @@ function abrirAplicar() {
     lista.length > 1 ? el('h4', { class: 'rec-soma' }, 'Total de produtos — soma de todas as receitas') : null,
     lista.length > 1 ? somaProdutos(lista) : null,
     el('p', { class: 'sub' }, 'Total: soma de 1 tanque de cada receita (adubação: pés do talhão × dose por planta).'),
-    pdf));
+    botaoWhats(lista, 'Receituario ' + hoje(), '📲 Enviar imagem no WhatsApp (todas)'), pdf));
 }
 function abrirReceita(r) {
   if (r.aplicacao !== 'MANEJO OPERACIONAL' && lavagensDoUsuario().length) return mostrarBloqueioLavagem(lavagensDoUsuario()[0]);   // lavar a roupa antes de nova aplicação
@@ -2092,11 +2094,150 @@ function opcoesPdf(arquivo) {
     baixar, el('button', { type: 'button', class: 'link', style: 'display:block;margin:12px auto 0', onclick: fechar }, 'Fechar')));
   document.body.append(fundo);
 }
+/* ---------- receituário em IMAGEM (desenhado no próprio celular: funciona sem internet e vai direto para o WhatsApp) ---------- */
+const LOGO_IMG = new Image(); LOGO_IMG.src = 'logo.png';
+const COR_REC = { verde: '#0e4a26', folha: '#509424', lima: '#8cca23', limaClaro: '#eaf6c8', listra: '#f5faeb', ouro: '#bb8a24', cinza: '#5b6b61', tinta: '#1b2b1b', erro: '#b42318' };
+function quebraTexto(g, txt, maxW) {
+  const out = [];
+  String(txt ?? '').split('\n').forEach(par => {
+    let linha = '';
+    par.split(' ').forEach(p => {
+      const t = linha ? linha + ' ' + p : p;
+      if (g.measureText(t).width <= maxW || !linha) linha = t; else { out.push(linha); linha = p; }
+    });
+    out.push(linha);
+  });
+  return out;
+}
+// desenha (ou só mede, se desenhar = false) e devolve a altura usada
+function pintarReceituario(g, lista, desenhar) {
+  const W = 1080, M = 36, IN = W - 2 * M, fonte = (px, b) => { g.font = `${b ? '700 ' : ''}${px}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`; };
+  let y = 30;
+  const texto = (t, x, yy, cor, alinhar) => { if (!desenhar) return; g.fillStyle = cor; g.textAlign = alinhar || 'left'; g.fillText(t, x, yy); };
+  const caixa = (x, yy, w, h, cor, borda) => { if (!desenhar) return; if (cor) { g.fillStyle = cor; g.fillRect(x, yy, w, h); } if (borda) { g.strokeStyle = borda; g.lineWidth = 2; g.strokeRect(x + 1, yy + 1, w - 2, h - 2); } };
+  // logo e título
+  if (LOGO_IMG.complete && LOGO_IMG.naturalWidth) { const lw = 360, lh = lw * LOGO_IMG.naturalHeight / LOGO_IMG.naturalWidth; if (desenhar) g.drawImage(LOGO_IMG, (W - lw) / 2, y, lw, lh); y += lh + 6; }
+  fonte(42, true); texto('Receituário de Aplicação', W / 2, y + 40, COR_REC.verde, 'center'); y += 54;
+  fonte(22); texto(`${fmtData(hoje())} · ${lista.length === 1 ? (lista[0].id || 'receita') : lista.length + ' receitas em aberto'}`, W / 2, y + 22, COR_REC.cinza, 'center'); y += 40;
+  // tabela genérica: colunas em frações da largura; células podem ser texto ou { t, cor, b }
+  const tabela = (cab, linhas, fracs, corCab) => {
+    const ws = fracs.map(f => f * IN), pad = 10;
+    const celula = c => (c && typeof c === 'object') ? c : { t: c };
+    const linhaAlt = (cels, px, negrito0) => Math.max(...cels.map((c, i) => { fonte(px, (i === 0 && negrito0) || celula(c).b); return quebraTexto(g, celula(c).t, ws[i] - 2 * pad).length; })) * (px + 8) + 2 * pad - 4;
+    const pinta = (cels, px, yy, h, bg, corTxt, negrito0) => {
+      caixa(M, yy, IN, h, bg);
+      let x = M;
+      cels.forEach((c0, i) => { const c = celula(c0); fonte(px, (i === 0 && negrito0) || c.b); quebraTexto(g, c.t, ws[i] - 2 * pad).forEach((l, k) => texto(l, x + pad, yy + pad + px + k * (px + 8) - 2, c.cor || corTxt)); x += ws[i]; });
+    };
+    const hc = linhaAlt(cab, 21, false); pinta(cab, 21, y, hc, corCab, '#ffffff', false); fonte(21, true); y += hc;
+    linhas.forEach((l, n) => { const h = linhaAlt(l, 24, true); pinta(l, 24, y, h, n % 2 ? '#ffffff' : COR_REC.listra, COR_REC.tinta, true); if (desenhar) { g.fillStyle = '#dde9c9'; g.fillRect(M, y + h - 1, IN, 1); } y += h; });
+  };
+  const faixa = (titulo, sub, cor, destaque) => {
+    fonte(30, true); const lt = quebraTexto(g, titulo, IN - 30);
+    fonte(20); const ls = sub ? quebraTexto(g, sub, IN - 30) : [];
+    const h = 18 + lt.length * 38 + (destaque ? 34 : 0) + ls.length * 28 + 10;
+    caixa(M, y, IN, h, cor);
+    let yy = y + 44; fonte(30, true); lt.forEach(l => { texto(l, M + 15, yy, '#ffffff'); yy += 38; });
+    if (destaque) { fonte(26, true); texto(destaque, M + 15, yy - 4, COR_REC.lima); yy += 34; }
+    fonte(20); ls.forEach(l => { texto(l, M + 15, yy - 6, '#e8f1e0'); yy += 28; });
+    y += h;
+  };
+  // cabeçalho
+  const pares = lista.flatMap(r => r.pendentes || []), porVol = new Map();
+  lista.filter(r => r.aplicacao !== 'ADUBAÇÃO' && recNumJS(r.volume) > 0).forEach(r => { const v = recNumJS(r.volume); porVol.set(v, (porVol.get(v) || []).concat(r.pendentes || [])); });
+  const cab = [['Produtora', 'Flávia Freitas Pinto Ferreira'], ['Contato', 'Gustavo'], ['Propriedade', 'Sítio Santa Izabel — Ibitinga/SP'], ['Cultura', 'Lima Ácida Tahiti'],
+    ['Área', pares.length ? recTalhoesTxt(pares) : '-'], ['Volume de calda', porVol.size ? [...porVol.entries()].map(([v, ps]) => `${recTalhoesTxt(ps)}: tanque de ${fmt(v, 0)} L`).join('\n') : '-']];
+  const y0 = y; let yc = y + 12; fonte(25);
+  const alts = cab.map(([, v]) => quebraTexto(g, v, IN - 290).length * 34);
+  caixa(M, y0, IN, alts.reduce((a, b2) => a + b2, 0) + 24, COR_REC.limaClaro, COR_REC.lima);
+  cab.forEach(([r, v], i) => { fonte(25, true); texto(r + ':', M + 18, yc + 28, COR_REC.tinta); fonte(25); quebraTexto(g, v, IN - 290).forEach((l, k) => texto(l, M + 280, yc + 28 + k * 34, COR_REC.tinta)); yc += alts[i]; });
+  y = yc + 12;
+  // cada receita
+  lista.forEach(r => {
+    const c = receituarioDados(r), pr = r.pendentes || [];
+    const det = [r.id, r.tipo ? r.tipo.charAt(0) + r.tipo.slice(1).toLowerCase() : '', `prioridade ${String(r.prioridade || '').toLowerCase()}`, `aplicar até ${fmtData(r.prazo)}`,
+      c.adub ? '' : (!recNA(r.vazao) ? `vazão ${r.vazao} L/ha` : ''), c.adub ? '' : (!recNA(r.ph) ? `pH ${r.ph}` : ''),
+      c.adub ? '' : `carência ${r.carencia || '-'} · reentrada ${r.reentrada || '24 Horas'}`, r.justificativa].filter(Boolean).join('  ·  ');
+    y += 22;
+    faixa(`${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — ${recAreasTxt(pr)}`, det, COR_REC.verde, !c.adub && c.vol ? `Tanque de ${fmt(c.vol, 0)} L` : '');
+    if (c.adub) tabela(['Produto', 'Classificação', 'Dose', 'Por talhão', 'Total'], c.linhas.map(l => [l.nome, l.classif || '-', l.a, l.b, l.total]), [.24, .28, .16, .17, .15], COR_REC.folha);
+    else tabela(['Produto', 'Classificação', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L'], c.linhas.map(l => [l.nome, l.classif || '-', l.a, l.b]), [.27, .39, .19, .15], COR_REC.folha);
+  });
+  // soma
+  if (lista.length > 1) {
+    const m = {}, ordem = [];
+    lista.forEach(r => receituarioDados(r).linhas.forEach(l => {
+      const k = l.id || normTxt(l.nome);
+      if (!m[k]) { m[k] = { id: l.id, nome: l.nome, classif: l.classif, v: 0, v100: 0, tem100: false, g: l.base ? l.base.g : null }; ordem.push(k); }
+      if (l.base && (!m[k].g || m[k].g === l.base.g)) { m[k].v += l.base.v; m[k].g = l.base.g; }
+      if (l.base100 && m[k].g === l.base100.g) { m[k].v100 += l.base100.v; m[k].tem100 = true; }
+    }));
+    y += 26;
+    faixa('Total de produtos — soma de todas as receitas', 'Soma de 1 tanque de cada receita (adubação: o total da receita)', COR_REC.ouro, '');
+    tabela(['Produto', 'Classificação', 'Por tanque', 'Por 100 L', 'Em estoque', 'Falta comprar'], ordem.map(k => m[k]).sort((a, b2) => a.nome.localeCompare(b2.nome)).map(x => {
+      const base = x.g ? { v: x.v, g: x.g } : null, e = estoqueVsUso(x.id, base), falta = !base ? '-' : e.falta ? (e.faltaTxt || recTxtBase(x.v, x.g)) : (e.faltaTxt || '-');
+      return [x.nome, x.classif || '-', base ? recTxtBase(x.v, x.g) : '-', x.tem100 ? recTxtBase(x.v100, x.g) : '-', e.estoque, e.falta && base ? { t: falta, cor: COR_REC.erro, b: true } : falta];
+    }), [.2, .24, .14, .12, .14, .16], COR_REC.ouro);
+  }
+  y += 16; fonte(19); quebraTexto(g, 'Sítio Santa Izabel · Receituário de Aplicação', IN).forEach(l => { texto(l, W / 2, y + 22, COR_REC.cinza, 'center'); y += 26; });
+  return y + 24;
+}
+function imagemReceituario(lista) {
+  const medir = document.createElement('canvas').getContext('2d');
+  const h = Math.ceil(pintarReceituario(medir, lista, false));
+  const cv = document.createElement('canvas'); cv.width = 1080; cv.height = h;
+  const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height);
+  pintarReceituario(g, lista, true);
+  return cv;
+}
+// gera a imagem e abre o compartilhar do celular (WhatsApp). Tudo no mesmo toque: o celular só deixa compartilhar logo depois do toque.
+function enviarImagemReceituario(lista, nome) {
+  try {
+    const url = imagemReceituario(lista).toDataURL('image/png'), bin = atob(url.split(',')[1]), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const arq = new File([bytes], (nome || 'Receituario') + '.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [arq] })) {
+      navigator.share({ files: [arq], title: 'Receituário de Aplicação', text: 'Receituário de Aplicação — Sítio Santa Izabel' })
+        .catch(e => { if (e && e.name !== 'AbortError') toast('Não consegui abrir o compartilhamento. A imagem foi baixada: envie pelo WhatsApp.', 'erro'); });
+    } else {
+      const a = el('a', { href: url, download: arq.name }); document.body.append(a); a.click(); a.remove();
+      toast('Imagem baixada ✔ Envie pelo WhatsApp pela galeria');
+    }
+  } catch (e) { toast('Não consegui gerar a imagem: ' + e.message, 'erro'); }
+}
+const botaoWhats = (lista, nome, rotulo) => el('button', { type: 'button', class: 'btn zap', onclick: () => enviarImagemReceituario(lista, nome) }, rotulo || '📲 Enviar imagem no WhatsApp');
+
+// receita que acabou de ser digitada na Visita técnica (antes de ir para a planilha)
+function receitaDoFormulario(V, id) {
+  const ts = Object.keys(V.talhoes || {}).sort(), as = Object.keys(V.areas || {}).sort(), pend = [];
+  ts.forEach(t => as.forEach(a => pend.push({ talhao: t, area: a })));
+  const dias = { 'URGENTE': 1, 'ALTA': 2, 'MÉDIA': 3, 'BAIXA': 5, 'MUITO BAIXA': 7 }, dv = parseDH(V.datahora) || new Date();
+  const prazo = V.prioridade === 'PROGRAMADO' ? V.dataProgramada : (() => { const d = new Date(dv); d.setDate(d.getDate() + (dias[V.prioridade] || 0)); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; })();
+  const adub = V.aplicacao === 'ADUBAÇÃO';
+  const produtos = (V.produtos || []).map(it => {
+    const p = produtosLista().find(x => x.id === it.id) || {}, dp = numero(it.dosePlanta);
+    const o = { id: it.id === 'NOVO' ? '' : it.id, nome: it.id === 'NOVO' ? it.nome : (p.nome || ''), principio: it.id === 'NOVO' ? it.principio : p.principio, dose: numero(it.dosagem), dosePlanta: dp, unidade: it.unidade };
+    if (adub) { o.porTalhao = {}; ts.forEach(t => { o.porTalhao[t] = { pes: pesDe(t), dose: pesDe(t) * (dp || 0) }; }); }
+    return o;
+  });
+  return { id: id || 'Nova receita', aplicacao: V.aplicacao, tipo: V.tipo, volume: V.volume, vazao: V.vazao, ph: V.ph, carencia: V.carencia, reentrada: V.reentrada,
+    prioridade: V.prioridade, prazo, justificativa: V.justificativa, metodo: V.metodo, pendentes: pend, produtos };
+}
+function avisoWhatsReceita(V, id) {
+  const r = receitaDoFormulario(V, id);
+  const fundo = el('div', { class: 'modal-rec' }), fechar = () => fundo.remove();
+  fundo.append(el('div', { class: 'cx' }, el('h2', {}, id ? 'Receita editada ✔' : 'Receita guardada ✔'),
+    el('p', { class: 'cx-sub' }, `${r.aplicacao} · ${recAreasTxt(r.pendentes)} · ${rotuloPrio(r.prioridade)}. Envie o receituário em imagem para o grupo do WhatsApp.`),
+    el('button', { type: 'button', class: 'btn zap', onclick: () => { enviarImagemReceituario([r], 'Receituario ' + (id || 'nova receita')); fechar(); } }, '📲 Enviar imagem no WhatsApp'),
+    el('button', { type: 'button', class: 'btn sec', onclick: fechar }, 'Agora não')));
+  document.body.append(fundo);
+}
+
 // uma receita sozinha (no topo da tela de aplicação e em "Receitas em aberto")
 function receituarioCard(r) {
-  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF desta receita');
+  const pdf = el('button', { type: 'button', class: 'btn sec' }, '📄 PDF desta receita (imprimir)');
   pdf.onclick = () => baixarReceituarioPdf(r.id, pdf);
-  return el('div', { class: 'receituario' }, el('h3', {}, 'Receituário de Aplicação'), cabecalhoRec([r]), secaoReceita(r, false), pdf);
+  return el('div', { class: 'receituario' }, el('h3', {}, 'Receituário de Aplicação'), cabecalhoRec([r]), secaoReceita(r, false), botaoWhats([r], 'Receituario ' + r.id), pdf);
 }
 
 // monta o formulário do aplicador para uma receita
