@@ -5,7 +5,7 @@
    monta o formulário, valida, guarda no aparelho e envia quando há sinal.
    ========================================================= */
 
-const APP_VERSAO = 'v47';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
+const APP_VERSAO = 'v48';   // aparece no rodapé do menu; confira se o celular já está com a versão nova
 const API_URL = 'https://script.google.com/macros/s/AKfycbyw4HO_475NOJORwUuEhiIBXO7shuDChGk_uJQwL5vNMvywh2l0CYu2Odu-kIxb79rg/exec';
 
 const RESP = ['OCIMAR DONIZETE ZANIBONI', 'VALDECIR APARECIDO LUCAS LEITE'];
@@ -2133,11 +2133,21 @@ function pintarReceituario(g, lista, desenhar, opc) {
     const hc = linhaAlt(cab, 21, false); pinta(cab, 21, y, hc, corCab, '#ffffff', false); fonte(21, true); y += hc;
     linhas.forEach((l, n) => { const h = linhaAlt(l, 24, true); pinta(l, 24, y, h, n % 2 ? '#ffffff' : COR_REC.listra, COR_REC.tinta, true); if (desenhar) { g.fillStyle = '#dde9c9'; g.fillRect(M, y + h - 1, IN, 1); } y += h; });
   };
-  const faixa = (titulo, sub, cor, destaque) => {
-    fonte(30, true); const lt = quebraTexto(g, titulo, IN - 30);
+  const CORES_PRIO = ['#b42318', '#c2570c', '#a87414', '#3b7d2c', '#4b6a58', '#536471'];
+  const faixa = (titulo, sub, cor, destaque, prio) => {
+    // balão da prioridade (mesma cor do app), no canto direito da faixa
+    let balao = null;
+    if (prio) { fonte(21, true); const t = rotuloPrio(prio).toUpperCase(), w = g.measureText(t).width + 36; balao = { t, w, cor: CORES_PRIO[Math.max(0, ORDEM_PRIO.indexOf(prio))] }; }
+    fonte(30, true); const lt = quebraTexto(g, titulo, IN - 30 - (balao ? balao.w + 16 : 0));
     fonte(20); const ls = sub ? quebraTexto(g, sub, IN - 30) : [];
     const h = 18 + lt.length * 38 + (destaque ? 34 : 0) + ls.length * 28 + 10;
     caixa(M, y, IN, h, cor);
+    if (balao && desenhar) {
+      const bx = M + IN - balao.w - 14, by = y + 14, bh = 40;
+      g.fillStyle = balao.cor; g.beginPath(); if (g.roundRect) g.roundRect(bx, by, balao.w, bh, 20); else g.rect(bx, by, balao.w, bh); g.fill();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.stroke();
+      fonte(21, true); texto(balao.t, bx + balao.w / 2, by + 28, '#ffffff', 'center');
+    }
     let yy = y + 44; fonte(30, true); lt.forEach(l => { texto(l, M + 15, yy, '#ffffff'); yy += 38; });
     if (destaque) { fonte(26, true); texto(destaque, M + 15, yy - 4, COR_REC.lima); yy += 34; }
     fonte(20); ls.forEach(l => { texto(l, M + 15, yy - 6, '#e8f1e0'); yy += 28; });
@@ -2160,7 +2170,7 @@ function pintarReceituario(g, lista, desenhar, opc) {
       c.adub ? '' : (!recNA(r.vazao) ? `vazão ${r.vazao} L/ha` : ''), c.adub ? '' : (!recNA(r.ph) ? `pH ${r.ph}` : ''),
       c.adub ? '' : `carência ${r.carencia || '-'} · reentrada ${r.reentrada || '24 Horas'}`, r.justificativa].filter(Boolean).join('  ·  ');
     y += 22;
-    faixa(`${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — ${recAreasTxt(pr)}`, det, COR_REC.verde, !c.adub && c.vol ? `Tanque de ${fmt(c.vol, 0)} L` : '');
+    faixa(`${r.aplicacao.charAt(0)}${r.aplicacao.slice(1).toLowerCase()} — ${recAreasTxt(pr)}`, det, COR_REC.verde, !c.adub && c.vol ? `Tanque de ${fmt(c.vol, 0)} L` : '', r.prioridade);
     if (c.adub) tabela(['Produto', 'Classificação', 'Dose', 'Por talhão', 'Total'], c.linhas.map(l => [l.nome, l.classif || '-', l.a, l.b, l.total]), [.24, .28, .16, .17, .15], COR_REC.folha);
     else tabela(['Produto', 'Classificação', `Por tanque${c.vol ? ` (${fmt(c.vol, 0)} L)` : ''}`, 'Por 100 L'], c.linhas.map(l => [l.nome, l.classif || '-', l.a, l.b]), [.27, .39, .19, .15], COR_REC.folha);
   });
